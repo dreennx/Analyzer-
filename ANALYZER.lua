@@ -274,8 +274,8 @@ end
 -- lo tuvieran guardado caen a "tor" para no arrancar sin un tema válido.
 if store.theme == "kali" then store.theme = "tor" end
 do
-	local _validThemes = { arctic = true, tor = true, negro = true, rosa = true, nx = true }
-	if not _validThemes[store.theme] then store.theme = "nx" end
+	local _validThemes = { arctic=true, tor=true, negro=true, rosa=true, azul=true }
+	if not _validThemes[store.theme] then store.theme = "tor" end
 end
 applyTheme(store.theme)
 
@@ -329,7 +329,15 @@ local function repaint()
 			end
 		end
 	end
-	for _, fn in ipairs(repaintExtra) do pcall(fn) end
+	local rn = 0
+	for i = 1, #repaintExtra do
+		local ok, ret = pcall(repaintExtra[i])
+		if ok and ret ~= "dead" then
+			rn = rn + 1
+			repaintExtra[rn] = repaintExtra[i]
+		end
+	end
+	for i = #repaintExtra, rn + 1, -1 do repaintExtra[i] = nil end
 end
 
 local rerenderCurrent  -- forward: re-pinta las pestañas de contenido con el tema nuevo
@@ -554,12 +562,16 @@ do
 		end
 
 		btn.MouseEnter:Connect(function()
-			if style ~= "ghost" then
-				btn.BackgroundTransparency = (style == "ghost") and 0.85 or 0
+			if style == "ghost" then
+				btn.BackgroundTransparency = 0.85
+			else
+				btn.BackgroundTransparency = 0
 			end
 		end)
 		btn.MouseLeave:Connect(function()
-			if style == "ghost" then btn.BackgroundTransparency = 1 end
+			if style == "ghost" then
+				btn.BackgroundTransparency = 1
+			end
 		end)
 
 		if opts.onClick then btn.MouseButton1Click:Connect(opts.onClick) end
@@ -768,9 +780,43 @@ do
 		return false
 	end
 
-	_G._NX_shouldProxy = shouldProxy
+	local proxyAlive = true
+	local lastCheck = 0
+	local CHECK_TTL = 15
+
+	local function checkProxy()
+		if not USE_PROXY or not httpRequest then
+			proxyAlive = false
+			return false
+		end
+		local now = os.clock()
+		if (now - lastCheck) < CHECK_TTL then return proxyAlive end
+		lastCheck = now
+		local ok, res = pcall(httpRequest, {
+			Url = PROXY_URL,
+			Method = "POST",
+			Headers = {
+				["Content-Type"] = "application/json",
+				["X-NX-Key"] = PROXY_KEY,
+			},
+			Body = HttpService:JSONEncode({ method = "GET", url = "https://users.roblox.com/v1/users/1" }),
+		})
+		if ok and res and res.Body and res.Body ~= "" then
+			local sc = tonumber(res.StatusCode)
+			proxyAlive = (sc and sc >= 200 and sc < 500 and sc ~= 429)
+		else
+			proxyAlive = false
+		end
+		return proxyAlive
+	end
+
+	_G._NX_shouldProxy = function(url)
+		if not proxyAlive then return false end
+		return shouldProxy(url)
+	end
 	_G._NX_PROXY_URL = function() return PROXY_URL end
 	_G._NX_PROXY_KEY = function() return PROXY_KEY end
+	_G._NX_checkProxy = checkProxy
 end
 
 do
@@ -877,7 +923,19 @@ local function rawGet(url)
 			end
 			local sc = tonumber(statusCode)
 			if not (sc == 429 or sc == 502 or sc == 503 or sc == 504) then break end
-			if attempt < 3 then task.wait(0.5 * attempt) end
+			if attempt < 3 then
+				local waitTime = 0.5 * attempt
+				if sc == 429 and res and res.Headers then
+					for k, v in pairs(res.Headers) do
+						if string.lower(k) == "retry-after" then
+							local ra = tonumber(v)
+							if ra and ra > 0 and ra <= 10 then waitTime = ra end
+							break
+						end
+					end
+				end
+				task.wait(waitTime)
+			end
 		end
 		if body and body ~= "" then
 			return body, statusCode
@@ -885,7 +943,11 @@ local function rawGet(url)
 	end
 
 	if domain and _G._NX_authFailed and _G._NX_authFailed[domain] then
-		return nil, 403
+		if (os.clock() - _G._NX_authFailed[domain]) < 120 then
+			return nil, 403
+		else
+			_G._NX_authFailed[domain] = nil
+		end
 	end
 
 	if httpRequest then
@@ -897,7 +959,19 @@ local function rawGet(url)
 			end
 			local sc = tonumber(statusCode)
 			if not (sc == 429 or sc == 502 or sc == 503 or sc == 504) then break end
-			if attempt < 3 then task.wait(0.4 * attempt) end
+			if attempt < 3 then
+				local waitTime = 0.4 * attempt
+				if sc == 429 and res and res.Headers then
+					for k, v in pairs(res.Headers) do
+						if string.lower(k) == "retry-after" then
+							local ra = tonumber(v)
+							if ra and ra > 0 and ra <= 10 then waitTime = ra end
+							break
+						end
+					end
+				end
+				task.wait(waitTime)
+			end
 		end
 	end
 	local sc = tonumber(statusCode)
@@ -907,7 +981,7 @@ local function rawGet(url)
 		if ok and type(res) == "string" and res ~= "" then
 			body, statusCode = res, 200
 		elseif domain and (sc == 403 or sc == 401) then
-			_G._NX_authFailed[domain] = true
+			_G._NX_authFailed[domain] = os.clock()
 		end
 	end
 	if body == nil or body == "" then return nil, statusCode or "connection_failure" end
@@ -2204,7 +2278,18 @@ local function formatAge(isoCreated)
 	local days = math.floor((os.time() - created) / 86400)
 	if days < 0 then days = 0 end
 	local years = days / 365.25
-	local label = string.format("%d días (~%.1f años)", days, years)
+	local label
+	if days < 365 then
+		label = string.format("%d días", days)
+	else
+		local y = math.floor(days / 365)
+		local m = math.floor((days % 365) / 30)
+		if m > 0 then
+			label = string.format("%d año%s, %d mes%s", y, y > 1 and "s" or "", m, m > 1 and "es" or "")
+		else
+			label = string.format("%d año%s", y, y > 1 and "s" or "")
+		end
+	end
 	return isoCreated:sub(1,10), label, days, years
 end
 
@@ -3323,7 +3408,7 @@ local function addShineHover(btn)
 		btn.Destroying:Connect(function() alive = false end)
 	end)
 	onRepaint(function()
-		if not alive then error("dead") end
+		if not alive then return "dead" end
 		baseBg = btn.BackgroundColor3
 	end)
 
@@ -3705,13 +3790,9 @@ do
 	minBtn.AutoButtonColor = false
 	minBtn.Text = ""
 	minBtn.BorderSizePixel = 0
-	minBtn.BackgroundColor3 = C.neutral
+	minBtn.BackgroundTransparency = 1
 	minBtn.ZIndex = 5
 	Instance.new("UICorner", minBtn).CornerRadius = UDim.new(0, 6)
-	themed(minBtn, "BackgroundColor3", "neutral")
-	local minSt = Instance.new("UIStroke", minBtn)
-	minSt.Thickness = 1; minSt.Transparency = 0.35
-	themed(minSt, "Color", "border")
 	local bar = Instance.new("Frame", minBtn)
 	bar.AnchorPoint = Vector2.new(0.5, 0.5)
 	bar.Position = UDim2.new(0.5, 0, 0.5, 0)
@@ -8623,16 +8704,10 @@ local function render(data, skipEntrance)
 	if ANIM.enabled and not skipEntrance then
 		local glassT = (THEMES[store.theme] and THEMES[store.theme]._glow) and 0.3 or 0
 		idCard.BackgroundTransparency = 1
-		local idSt = idCard:FindFirstChildOfClass("UIStroke")
-		local idStOrig = idSt and idSt.Transparency or 0.45
-		if idSt then idSt.Transparency = 1 end
 		task.defer(function()
 			if not idCard.Parent then return end
 			local fadeInfo = TweenInfo.new(0.2, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
 			motionTween(idCard, fadeInfo, { BackgroundTransparency = glassT })
-			if idSt and idSt.Parent then
-				TweenService:Create(idSt, fadeInfo, { Transparency = idStOrig }):Play()
-			end
 		end)
 	end
 
@@ -8677,9 +8752,7 @@ local function render(data, skipEntrance)
 	-- Identity rows container (card con glow, vertical, full-width)
 	local idGrid = Instance.new("Frame", idCard)
 	idGrid.LayoutOrder = 2; idGrid.Size = UDim2.new(1, 0, 0, 0)
-	idGrid.AutomaticSize = Enum.AutomaticSize.Y
 	idGrid.BackgroundColor3 = C.card; idGrid.BorderSizePixel = 0
-	idGrid.ClipsDescendants = true
 	Instance.new("UICorner", idGrid).CornerRadius = DS.corner.md
 	themed(idGrid, "BackgroundColor3", "card")
 	if THEMES[store.theme] and THEMES[store.theme]._glow then
@@ -8704,10 +8777,6 @@ local function render(data, skipEntrance)
 		lay.SortOrder = Enum.SortOrder.LayoutOrder
 		lay.Padding = UDim.new(0, 0)
 	end
-
-	-- Suspender AutomaticSize durante construcción de celdas para evitar
-	-- recálculos de layout por cada celda (10 recálculos → 1 solo al final)
-	idGrid.AutomaticSize = Enum.AutomaticSize.None
 
 	-- Helper: one row in the identity list (do..end to avoid root locals)
 	do
@@ -8876,10 +8945,10 @@ local function render(data, skipEntrance)
 				end
 			end
 		end
-	end
 
-	-- Restaurar AutomaticSize: un solo recálculo de layout para las 10 celdas
-	idGrid.AutomaticSize = Enum.AutomaticSize.Y
+		-- Altura explícita: evita nested AutomaticSize (causa de card colapsada)
+		idGrid.Size = UDim2.new(1, 0, 0, cellCount * 44)
+	end
 
 	if data.RobloxBadges and #data.RobloxBadges > 0 then
 		local names = {}
@@ -9161,12 +9230,24 @@ local function render(data, skipEntrance)
 		end)
 	end
 
-	-- Feedback visual EN EL PROPIO BOTÓN: cambia a "✓"/"" un instante y vuelve.
+	-- Feedback visual EN EL PROPIO BOTÓN: cambia a "✓" un instante, desactiva, y vuelve.
+	local _flashGen = {}
 	local function flashBtn(btn, msg)
-		local prev = btn.Text
+		local orig = btn:GetAttribute("_flashOrig") or btn.Text
+		btn:SetAttribute("_flashOrig", orig)
+		_flashGen[btn] = (_flashGen[btn] or 0) + 1
+		local myGen = _flashGen[btn]
 		btn.Text = msg
-		task.delay(1.1, function()
-			if btn and btn.Parent then btn.Text = prev end
+		btn.Active = false
+		btn.AutoButtonColor = false
+		task.delay(1.5, function()
+			if btn and btn.Parent and _flashGen[btn] == myGen then
+				btn.Text = orig
+				btn.Active = true
+				btn.AutoButtonColor = true
+				btn:SetAttribute("_flashOrig", nil)
+				_flashGen[btn] = nil
+			end
 		end)
 	end
 
@@ -9725,7 +9806,7 @@ do
 	end
 	onRepaint(paintThemeButtons)
 
-	local themeOrderNormal = { "nx", "arctic", "tor", "negro", "rosa" }
+	local themeOrderNormal = { "tor", "arctic", "negro", "rosa", "azul" }
 	local themeOrderBeta   = {}
 
 	local function makeThemeBtn(parent, tn, order)
@@ -10763,44 +10844,37 @@ do
 		statusLbl.TextXAlignment = Enum.TextXAlignment.Center
 
 		local BAR_COUNT = 5
-		local BAR_W = 4
-		local BAR_GAP = 4
-		local BAR_MIN = 8
-		local BAR_MAX = 28
-		local WAVE_DUR = 0.5
-		local WAVE_STAGGER = 0.1
-		local totalW = BAR_COUNT * BAR_W + (BAR_COUNT - 1) * BAR_GAP
+		local BAR_W    = 4
+		local BAR_GAP  = 3
+		local BAR_HMIN = 8
+		local BAR_HMAX = 28
 
-		local waveHolder = Instance.new("Frame", stage)
-		waveHolder.AnchorPoint = Vector2.new(0.5, 0.5)
-		waveHolder.Position = UDim2.new(0.5, 0, 0.5, 0)
-		waveHolder.Size = UDim2.fromOffset(totalW, BAR_MAX)
-		waveHolder.BackgroundTransparency = 1
-		waveHolder.ZIndex = 3
+		local barHolder = Instance.new("Frame", stage)
+		barHolder.AnchorPoint = Vector2.new(0.5, 0.5)
+		barHolder.Position = UDim2.new(0.5, 0, 0.5, 8)
+		barHolder.Size = UDim2.fromOffset(BAR_COUNT * BAR_W + (BAR_COUNT - 1) * BAR_GAP, BAR_HMAX)
+		barHolder.BackgroundTransparency = 1
+		barHolder.ZIndex = 3
 
 		bars = {}
 		for i = 1, BAR_COUNT do
-			local bar = Instance.new("Frame", waveHolder)
-			bar.Size = UDim2.fromOffset(BAR_W, BAR_MIN)
-			bar.AnchorPoint = Vector2.new(0, 0.5)
-			bar.Position = UDim2.new(0, (i - 1) * (BAR_W + BAR_GAP), 0.5, 0)
-			bar.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
-			bar.BackgroundTransparency = 0.1
+			local bar = Instance.new("Frame", barHolder)
+			bar.AnchorPoint = Vector2.new(0, 1)
+			bar.Position = UDim2.new(0, (i - 1) * (BAR_W + BAR_GAP), 1, 0)
+			bar.Size = UDim2.fromOffset(BAR_W, BAR_HMIN)
+			bar.BackgroundColor3 = C.accent
+			bar.BackgroundTransparency = 0.15
 			bar.BorderSizePixel = 0
-			Instance.new("UICorner", bar).CornerRadius = UDim.new(1, 0)
-
-			local glow = Instance.new("UIStroke", bar)
-			glow.Color = Color3.fromRGB(255, 255, 255)
-			glow.Thickness = 1
-			glow.Transparency = 0.7
+			Instance.new("UICorner", bar).CornerRadius = UDim.new(0, 2)
 
 			bars[i] = { frame = bar, tween = nil }
-			task.delay(i * WAVE_STAGGER, function()
+			task.delay(i * 0.08, function()
 				if miGen ~= gen or not alive then return end
 				if not bar.Parent then return end
+				local h = BAR_HMIN + math.random() * (BAR_HMAX - BAR_HMIN)
 				local tw = TweenService:Create(bar,
-					TweenInfo.new(WAVE_DUR, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut, -1, true),
-					{ Size = UDim2.fromOffset(BAR_W, BAR_MAX) }
+					TweenInfo.new(0.35 + math.random() * 0.25, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut, -1, true),
+					{ Size = UDim2.fromOffset(BAR_W, h) }
 				)
 				tw:Play()
 				bars[i].tween = tw
@@ -10929,6 +11003,7 @@ analyze = function(input)
 			end
 
 			statusLabel.Text = "Consultando APIs..."
+			if _G._NX_checkProxy then pcall(_G._NX_checkProxy) end
 			local data, motivo = gatherData(userId)
 			if not data then
 				outStatus = (motivo == "perfil_invalido" or motivo == "sin_respuesta")
@@ -12377,7 +12452,7 @@ do
         DEFAULT_ANIMATION = "gradient", -- used when a tag has no animation and its role has no preset.
         SHOW_USERNAME     = true,
 
-        CIRCLE_GLOW_BREATHE   = true,
+        CIRCLE_GLOW_BREATHE   = false,
         CIRCLE_LOGO_SPIN      = false,
         CIRCLE_LOGO_PULSE     = true,
         CIRCLE_ENTRANCE_SCALE = true,
@@ -12869,10 +12944,11 @@ Animations.luxe = {
     -- BILLBOARD BUILDER  (premium look: stroke, padding, corners, gradient)
     --==========================================================================
     local function buildBillboard(player, tag)
+        local isOwn = (player == Players.LocalPlayer)
         local billboard = Instance.new("BillboardGui")
         billboard.Name          = "NXHeadTag_" .. player.UserId
         billboard.Size          = UDim2.fromOffset(360, 90)
-        billboard.StudsOffset   = Vector3.new(0, CONFIG.STUDS_OFFSET_Y + (tag.priority or 0) * 0.003, 0)
+        billboard.StudsOffset   = Vector3.new(0, CONFIG.STUDS_OFFSET_Y + (tag.priority or 0) * 0.003 + (isOwn and 0.01 or 0), 0)
         billboard.AlwaysOnTop   = CONFIG.ALWAYS_ON_TOP
         billboard.LightInfluence = 0
         billboard.MaxDistance   = (CONFIG.MAX_DISTANCE > 0) and CONFIG.MAX_DISTANCE or 1e4
@@ -12916,28 +12992,12 @@ Animations.luxe = {
         pillCorner.Parent = pill
 
         local pillStroke = Instance.new("UIStroke")
-        pillStroke.Thickness       = 2.8
+        pillStroke.Thickness       = 1.8
         pillStroke.Color           = Color3.fromRGB(255, 255, 255)
-        pillStroke.Transparency    = 0
+        pillStroke.Transparency    = 0.1
         pillStroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
         pillStroke.Parent          = pill
 
-        local tagGlowGrad = Instance.new("UIGradient", pillStroke)
-        tagGlowGrad.Color = ColorSequence.new({
-            ColorSequenceKeypoint.new(0.00, Color3.fromRGB(180, 180, 190)),
-            ColorSequenceKeypoint.new(0.15, Color3.fromRGB(220, 220, 230)),
-            ColorSequenceKeypoint.new(0.30, Color3.fromRGB(255, 255, 255)),
-            ColorSequenceKeypoint.new(0.45, Color3.fromRGB(220, 220, 230)),
-            ColorSequenceKeypoint.new(1.00, Color3.fromRGB(180, 180, 190)),
-        })
-        if tagGlowGrad then
-            if type(strokeGrads) == "table" then
-                table.insert(strokeGrads, tagGlowGrad)
-            else
-                _G._nxPendingGrads = _G._nxPendingGrads or {}
-                table.insert(_G._nxPendingGrads, tagGlowGrad)
-            end
-        end
 
         local glowStroke = nil
 
@@ -13098,16 +13158,17 @@ Animations.luxe = {
         circleCorner.Parent = circle
 
         local circleGlow = Instance.new("UIStroke")
-        circleGlow.Thickness    = 1.5
-        circleGlow.Color        = Color3.fromRGB(200, 200, 210)
-        circleGlow.Transparency = 0.05
+        circleGlow.Thickness    = 1.6
+        circleGlow.Color        = Color3.fromRGB(255, 255, 255)
+        circleGlow.Transparency = 0.15
+        circleGlow.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
         circleGlow.Parent       = circle
 
         local circleIcon
         circleIcon = Instance.new("ImageLabel")
         circleIcon.Name = "CircleLogo"
         circleIcon.BackgroundTransparency = 1
-        circleIcon.Size = UDim2.fromScale(1.10, 1.10)
+        circleIcon.Size = UDim2.fromScale(0.88, 0.88)
         circleIcon.Position = UDim2.fromScale(0.5, 0.5)
         circleIcon.AnchorPoint = Vector2.new(0.5, 0.5)
         circleIcon.ScaleType = Enum.ScaleType.Fit
@@ -13365,7 +13426,7 @@ Animations.luxe = {
                 ctx.circle.Visible = true
                 ctx.circleScale.Scale = 1
                 ctx.circle.BackgroundTransparency = CONFIG.CIRCLE_BG_TRANSPARENCY
-                if ctx.circleGlow then ctx.circleGlow.Transparency = 0.20 end
+                if ctx.circleGlow then ctx.circleGlow.Transparency = 0.15 end
                 if ctx.circleIcon then ctx.circleIcon.Rotation = 0 end
                 ctx.pillScale.Scale = 0
                 if ctx.container then ctx.container.Visible = false end
@@ -13399,7 +13460,7 @@ Animations.luxe = {
                 TweenService:Create(ctx.circle, LOD_FADE,
                     { BackgroundTransparency = CONFIG.CIRCLE_BG_TRANSPARENCY }):Play()
                 if ctx.circleGlow then
-                    TweenService:Create(ctx.circleGlow, LOD_FADE, { Transparency = 0.20 }):Play()
+                    TweenService:Create(ctx.circleGlow, LOD_FADE, { Transparency = 0.15 }):Play()
                 end
                 if ctx.circleIcon then
                     TweenService:Create(ctx.circleIcon, LOD_SPIN, { Rotation = 0 }):Play()
@@ -13486,10 +13547,6 @@ Animations.luxe = {
                         if ctx.glow then
                             ctx.glow.Transparency = lerp(0.30, 0.72, g)
                             ctx.glow.Thickness    = lerp(3.5, 7, g)
-                        end
-                        if ctx.circleGlow then
-                            ctx.circleGlow.Transparency = lerp(0.15, 0.6, g)
-                            ctx.circleGlow.Thickness    = lerp(2.5, 5.5, g)
                         end
                     end
 
@@ -15053,7 +15110,7 @@ end)()
 	layoutCtrl.SortOrder = Enum.SortOrder.LayoutOrder
 	layoutCtrl.VerticalAlignment = Enum.VerticalAlignment.Center
 
-	local function crearControl(orden, baseRole, onClick)
+	local function crearControl(orden, baseRole, onClick, noBubble)
 		local b = Instance.new("TextButton", controles)
 		b.Size = UDim2.new(0, 24, 0, 24)
 		b.LayoutOrder = orden
@@ -15063,17 +15120,23 @@ end)()
 		b.Active = true
 		b:SetAttribute("rolBase", baseRole)
 		Instance.new("UICorner", b).CornerRadius = UDim.new(0, 6)
-		pthemed(b, "BackgroundColor3", baseRole)
-		local st = Instance.new("UIStroke", b)
-		st.Thickness = 1
-		st.Transparency = 0.35
-		pthemed(st, "Color", "border")
-		b.MouseEnter:Connect(function()
-			TweenService:Create(b, TweenInfo.new(0.12), { BackgroundColor3 = lighten(col(baseRole), 0.10) }):Play()
-		end)
-		b.MouseLeave:Connect(function()
-			TweenService:Create(b, TweenInfo.new(0.16), { BackgroundColor3 = col(baseRole) }):Play()
-		end)
+		if noBubble then
+			b.BackgroundTransparency = 1
+		else
+			pthemed(b, "BackgroundColor3", baseRole)
+			local st = Instance.new("UIStroke", b)
+			st.Thickness = 1
+			st.Transparency = 0.35
+			pthemed(st, "Color", "border")
+		end
+		if not noBubble then
+			b.MouseEnter:Connect(function()
+				TweenService:Create(b, TweenInfo.new(0.12), { BackgroundColor3 = lighten(col(baseRole), 0.10) }):Play()
+			end)
+			b.MouseLeave:Connect(function()
+				TweenService:Create(b, TweenInfo.new(0.16), { BackgroundColor3 = col(baseRole) }):Play()
+			end)
+		end
 		b.MouseButton1Click:Connect(onClick)
 		return b
 	end
@@ -15099,7 +15162,7 @@ end)()
 	local minBtn = crearControl(1, "neutral", function()
 		minimizado = not minimizado
 		aplicarVentana(true)
-	end)
+	end, true)
 	do
 		local bar = Instance.new("Frame", minBtn)
 		bar.AnchorPoint = Vector2.new(0.5, 0.5)
