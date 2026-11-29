@@ -2974,7 +2974,14 @@ local function gatherData(userId)
 	-- respuesta de error de Roblox ({errors:[...]}) pasaba el `if not profile`
 	-- y se renderizaba un perfil fantasma (Username nil → "No disponible",
 	-- created nil → 0 días de antigüedad → Riesgo ALT máximo inventado).
-	local vId       = Shield.check("UserId",   profile.id or userId,      Shield.valid.userId)
+	local profileId = tonumber(profile.id)
+	local requestedId = tonumber(userId)
+	if not profileId or not requestedId or profileId ~= requestedId then
+		Shield.mark("UserId", "invalid", "API devolvió id=" .. tostring(profile.id) .. " pero se pidió " .. tostring(userId))
+		Shield.finish()
+		return nil, "perfil_invalido"
+	end
+	local vId       = Shield.check("UserId",   profileId,                 Shield.valid.userId)
 	local vName     = Shield.check("Username", profile.name,              Shield.valid.username)
 	local vCreated  = Shield.check("Created",  profile.created,           Shield.valid.isoDate)
 	local vDisplay  = Shield.check("DisplayName", profile.displayName or profile.name, Shield.valid.displayName)
@@ -16037,7 +16044,7 @@ end)()
 		btnStroke.Transparency = 1
 		btnAnalizar.Active = false
 		btnAnalizar.MouseButton1Click:Connect(function()
-			analizarEnAnalyzer(plr.Name)
+			analizarEnAnalyzer(tostring(plr.UserId))
 			cajaBusqueda.Text = ""
 		end)
 
@@ -16327,7 +16334,7 @@ end)()
 		btnStroke.Transparency = 1
 		btnAnalizar.Active = false
 		btnAnalizar.MouseButton1Click:Connect(function()
-			analizarEnAnalyzer(info.name)
+			analizarEnAnalyzer(tostring(info.id))
 			cajaBusqueda.Text = ""
 		end)
 
