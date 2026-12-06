@@ -513,12 +513,12 @@ do
 			cp.MouseEnter:Connect(function() cp.TextColor3 = C.text end)
 			cp.MouseLeave:Connect(function() cp.TextColor3 = C.subtext end)
 			cp.MouseButton1Click:Connect(function()
-				local ok = clipboard(tostring(value))
+				local _cb = setclipboard or (syn and syn.write_clipboard) or toclipboard; local ok = _cb and pcall(_cb, tostring(value)) or false
 				if ok then
-					if statusLabel then statusLabel.Text = "Copiado: " .. label end
+					if _G.NXStatusLabel then _G.NXStatusLabel.Text = "Copiado: " .. label end
 					cp.Text = "✓"
 				else
-					if statusLabel then statusLabel.Text = "No se pudo copiar al portapapeles." end
+					if _G.NXStatusLabel then _G.NXStatusLabel.Text = "No se pudo copiar al portapapeles." end
 					cp.Text = "✗"
 				end
 				-- Restaurar símbolo original tras 1.2s
@@ -819,61 +819,7 @@ do
 	_G._NX_checkProxy = checkProxy
 end
 
-do
-	local cachedCookie
-	_G._NX_getCookie = function()
-		if cachedCookie then return cachedCookie end
-		local methods = {
-			function()
-				if syn and syn.cookie then
-					local ok, c = pcall(syn.cookie.get, ".ROBLOSECURITY")
-					if ok and type(c) == "string" and c ~= "" then return c end
-				end
-			end,
-			function()
-				if getcookie then
-					local ok, c = pcall(getcookie, ".ROBLOSECURITY")
-					if ok and type(c) == "string" and c ~= "" then return c end
-				end
-			end,
-			function()
-				if getroblosecurity then
-					local ok, c = pcall(getroblosecurity)
-					if ok and type(c) == "string" and c ~= "" then return c end
-				end
-			end,
-			function()
-				if roblox_cookie then
-					local ok, c = pcall(roblox_cookie)
-					if ok and type(c) == "string" and c ~= "" then return c end
-				end
-			end,
-			function()
-				if http and http.cookies then
-					local ok, c = pcall(function()
-						local jar = http.cookies("https://www.roblox.com")
-						if type(jar) == "table" then
-							for _, cookie in ipairs(jar) do
-								if type(cookie) == "table" and cookie.Name == ".ROBLOSECURITY" then
-									return cookie.Value
-								end
-							end
-						end
-					end)
-					if ok and type(c) == "string" and c ~= "" then return c end
-				end
-			end,
-		}
-		for _, fn in ipairs(methods) do
-			local ok, result = pcall(fn)
-			if ok and type(result) == "string" and result ~= "" then
-				cachedCookie = result
-				return cachedCookie
-			end
-		end
-		return nil
-	end
-end
+-- [SEGURIDAD] Eliminada la lectura de .ROBLOSECURITY: todas las consultas son públicas y la cookie nunca debe salir del cliente.
 
 local _clipImpl = setclipboard or (syn and syn.write_clipboard) or toclipboard
 local function clipboard(text)
@@ -899,15 +845,11 @@ local function rawGet(url)
 	if viaProxy and httpRequest then
 		local proxyUrl = _G._NX_PROXY_URL()
 		local proxyKey = _G._NX_PROXY_KEY()
-		local cookie = _G._NX_getCookie and _G._NX_getCookie()
 		for attempt = 1, 3 do
 			local proxyBody = {
 				method = "GET",
 				url = url,
 			}
-			if cookie and (string.find(url, "friends.roblox.com", 1, true) or string.find(url, "presence.roblox.com", 1, true)) then
-				proxyBody.cookie = cookie
-			end
 			local ok, res = pcall(httpRequest, {
 				Url = proxyUrl,
 				Method = "POST",
@@ -1015,10 +957,6 @@ local function apiPost(url, payload)
 			headers = { ["Content-Type"] = "application/json" },
 			body = payload,
 		}
-		local cookie = _G._NX_getCookie and _G._NX_getCookie()
-		if cookie and (string.find(url, "friends.roblox.com", 1, true) or string.find(url, "presence.roblox.com", 1, true)) then
-			postBody.cookie = cookie
-		end
 		targetBody = HttpService:JSONEncode(postBody)
 	else
 		targetUrl = url
@@ -1070,10 +1008,6 @@ local function postAuth(url, payload)
 						headers = headers,
 						body = payload or {},
 					}
-					local ck = _G._NX_getCookie and _G._NX_getCookie()
-					if ck and (string.find(url, "friends.roblox.com", 1, true) or string.find(url, "presence.roblox.com", 1, true)) then
-						pBody.cookie = ck
-					end
 					return HttpService:JSONEncode(pBody)
 				end)(),
 			})
@@ -4209,7 +4143,7 @@ themed(analyzeBtn, "TextColor3", "onAccent")
 addHoverStroke(analyzeBtn)
 
 -- Status label DEBAJO del search bar (full width, no se corta)
-local statusLabel = Instance.new("TextLabel", searchFrame)
+local statusLabel = Instance.new("TextLabel", searchFrame); _G.NXStatusLabel = statusLabel
 statusLabel.Size = UDim2.new(1, 0, 0, 16)
 statusLabel.Position = UDim2.new(0, 0, 0, 35)
 statusLabel.BackgroundTransparency = 1
@@ -10146,7 +10080,6 @@ do
 					fixes = fixes + 1
 					log[#log + 1] = "✓ NXIcons: " .. #failed .. " iconos reintentando en background"
 					task.spawn(function()
-						if searchGen ~= renderGen then return end
 						local li = getsynasset or getcustomasset
 						if type(li) ~= "function" then return end
 						for _, key in ipairs(failed) do
@@ -10487,7 +10420,7 @@ local function buildAdminPanel()
 		statCard(grid, "Permisos",   NXCore.countOf("permissions"),  C.subtext, 4)
 
 		-- Estado de carga de archivos remotos
-		local stCard = DS.makeCard(sf, {order = 2})
+		local stCard = _G.NXDS.makeCard(sf, {order = 2})
 
 		local stTitle = Instance.new("TextLabel", stCard)
 		stTitle.LayoutOrder = 0; stTitle.Size = UDim2.new(1,0,0,20)
@@ -14014,7 +13947,7 @@ end)()
 		hud.AutomaticSize = Enum.AutomaticSize.X
 		hud.BackgroundColor3 = C.bg                          -- fondo SINCRONIZADO con el tema (cambia al cambiar la UI)
 		themed(hud, "BackgroundColor3", "bg")
-		hud.BackgroundTransparency = isGlow and 0.3 or 0.1
+		hud.BackgroundTransparency = (_G.NXTheme and _G.NXTheme.isGlow and _G.NXTheme.isGlow()) and 0.3 or 0.1
 		hud.BorderSizePixel = 0
 		hud.Parent = gui
 		local hc = Instance.new("UICorner", hud); hc.CornerRadius = UDim.new(0, 10)
@@ -14267,7 +14200,7 @@ end)()
 		local TAG_ICON_ID = (_G.NXIcons and _G.NXIcons.tag_icon) or ""
 		local myTagOn = store.ownTag ~= false
 		local tagPanelLabel
-		local tagBtn, tagBtnContent = iconButton(nil, TAG_ICON_ID, function()
+		local tagBtn, tagBtnContent; tagBtn, tagBtnContent = iconButton(nil, TAG_ICON_ID, function()
 			myTagOn = not myTagOn
 			store.ownTag = myTagOn
 			if _G.NXHeadTags and _G.NXHeadTags.SetShowOwnTag then
