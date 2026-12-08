@@ -1934,6 +1934,10 @@ do
 	--   ok      → todo encendido y el último análisis pasó limpio
 	function S.estado()
 		if S.busy then return "loading" end
+		local lt = S.lastTest
+		if lt and ((S.flags.api and lt.api and not lt.api.ok) or (S.flags.data and lt.data and not lt.data.ok)) then
+			return "error"
+		end
 		local r = S.run
 		if r and (r.state == "error") then return "error" end
 		if not (S.flags.api and S.flags.data) then return "partial" end
@@ -1947,10 +1951,16 @@ do
 	-- documentada. Si Roblox/tu red fallan, el escudo se pone en rojo de verdad.
 	function S.selfTestAPI()
 		local body, status = rawGet("https://users.roblox.com/v1/users/1")
-		local ok, decoded = false, nil
-		if body then ok, decoded = pcall(function() return HttpService:JSONDecode(body) end) end
+		if body == nil then
+			return false, tonumber(status) and ("HTTP " .. status) or "sin respuesta"
+		end
+		local ok, decoded = pcall(function() return HttpService:JSONDecode(body) end)
 		local clean, err = S.inspect(ok and decoded or nil, status, ok)
 		if err then return false, err end
+		-- 400/403: inspect lo trata como "sin dato" (nil, nil); aquí es un fallo.
+		if type(clean) ~= "table" then
+			return false, tonumber(status) and ("HTTP " .. status) or "sin respuesta"
+		end
 		if type(clean.id) ~= "number" or type(clean.name) ~= "string" or clean.created == nil then
 			return false, "la respuesta no tiene la estructura esperada"
 		end
@@ -2002,13 +2012,17 @@ do
 		end
 		-- Al ACTIVAR: se ejecuta la comprobación de verdad y el estado final
 		-- depende de su resultado (por eso la animación tarda lo que tarda).
+		S.busyN = (S.busyN or 0) + 1
 		S.busy = which
 		emit()
 		task.spawn(function()
-			local ok, detalle
-			if which == "api" then ok, detalle = S.selfTestAPI()
-			else ok, detalle = S.selfTestData(S.currentData and S.currentData()) end
-			S.busy = nil
+			local okRun, ok, detalle = pcall(function()
+				if which == "api" then return S.selfTestAPI() end
+				return S.selfTestData(S.currentData and S.currentData())
+			end)
+			if not okRun then ok, detalle = false, "error interno en la autoverificación" end
+			S.busyN = math.max(0, (S.busyN or 1) - 1)
+			if S.busyN == 0 then S.busy = nil end
 			S.lastTest = S.lastTest or {}
 			local detalleUI = not ok and humanizeShieldErr(detalle) or detalle
 			S.lastTest[which] = { ok = ok, detalle = detalleUI, at = os.time() }
@@ -3616,7 +3630,7 @@ end
 
 
 local title = Instance.new("TextLabel", header)
-title.Size = UDim2.new(1, -80, 1, 0)
+title.Size = UDim2.new(1, -124, 1, 0)
 title.Position = UDim2.new(0, 14, 0, 0)
 title.BackgroundTransparency = 1
 title.Font = Enum.Font.GothamBold
@@ -3636,7 +3650,7 @@ do
 	ctrls.AnchorPoint = Vector2.new(1, 0.5)
 	ctrls.Position = UDim2.new(1, -10, 0.5, 0)
 	ctrls.AutomaticSize = Enum.AutomaticSize.X
-	ctrls.Size = UDim2.fromOffset(0, 24)
+	ctrls.Size = UDim2.fromOffset(0, 30)
 	ctrls.BackgroundTransparency = 1
 	ctrls.ZIndex = 4
 	local lay = Instance.new("UIListLayout", ctrls)
@@ -3648,7 +3662,7 @@ do
 
 	local shieldBtn = Instance.new("TextButton", ctrls)
 	shieldBtn.LayoutOrder = 0
-	shieldBtn.Size = UDim2.fromOffset(24, 24)
+	shieldBtn.Size = UDim2.fromOffset(30, 30)
 	shieldBtn.AutoButtonColor = false
 	shieldBtn.Text = ""
 	shieldBtn.BorderSizePixel = 0
@@ -3656,11 +3670,12 @@ do
 	shieldBtn.ZIndex = 5
 	Instance.new("UICorner", shieldBtn).CornerRadius = UDim.new(0, 6)
 	themed(shieldBtn, "BackgroundColor3", "neutral")
+	shieldBtn.BackgroundTransparency = 1          -- sin fondo: solo el icono
 	local shieldSt = Instance.new("UIStroke", shieldBtn)
-	shieldSt.Thickness = 1; shieldSt.Transparency = 0.35
+	shieldSt.Thickness = 1; shieldSt.Transparency = 1; shieldSt.Enabled = false
 	themed(shieldSt, "Color", "border")
 	local shieldIco = Instance.new("ImageLabel", shieldBtn)
-	shieldIco.Size = UDim2.fromOffset(20, 20)
+	shieldIco.Size = UDim2.fromOffset(24, 24)
 	shieldIco.ResampleMode = Enum.ResamplerMode.Default
 	shieldIco.AnchorPoint = Vector2.new(0.5, 0.5)
 	shieldIco.Position = UDim2.new(0.5, 0, 0.5, 0)
@@ -3673,7 +3688,11 @@ do
 	local shieldsOn = (Shield.flags.api and Shield.flags.data)
 	local function refreshShieldBtn()
 		shieldsOn = (Shield.flags.api and Shield.flags.data)
-		local color = shieldsOn and C.good or C.bad
+		-- Color según el estado REAL: verde ok/verificando, ámbar parcial
+		-- (alguna protección apagada o faltan datos), rojo si algo falló.
+		local st = Shield.estado()
+		local color = (st == "error" and C.bad) or (st == "partial" and C.warn) or C.good
+		if not (Shield.flags.api or Shield.flags.data) then color = C.bad end
 		if shieldIco and shieldIco.Parent then
 			shieldIco.ImageColor3 = color
 		end
@@ -3708,7 +3727,7 @@ do
 
 	local minBtn = Instance.new("TextButton", ctrls)
 	minBtn.LayoutOrder = 1
-	minBtn.Size = UDim2.fromOffset(24, 24)
+	minBtn.Size = UDim2.fromOffset(30, 30)
 	minBtn.AutoButtonColor = false
 	minBtn.Text = ""
 	minBtn.BorderSizePixel = 0
@@ -3718,7 +3737,7 @@ do
 	local bar = Instance.new("Frame", minBtn)
 	bar.AnchorPoint = Vector2.new(0.5, 0.5)
 	bar.Position = UDim2.new(0.5, 0, 0.5, 0)
-	bar.Size = UDim2.fromOffset(11, 2)
+	bar.Size = UDim2.fromOffset(13, 2)
 	bar.BorderSizePixel = 0
 	bar.ZIndex = 6
 	Instance.new("UICorner", bar).CornerRadius = UDim.new(1, 0)
@@ -3734,7 +3753,7 @@ do
 
 	local closeBtn = Instance.new("TextButton", ctrls)
 	closeBtn.LayoutOrder = 2
-	closeBtn.Size = UDim2.fromOffset(24, 24)
+	closeBtn.Size = UDim2.fromOffset(30, 30)
 	closeBtn.AutoButtonColor = false
 	closeBtn.Text = ""
 	closeBtn.BorderSizePixel = 0
@@ -3744,7 +3763,7 @@ do
 	themed(closeBtn, "BackgroundColor3", "bg")
 	closeBtn.BackgroundTransparency = 1
 	local closeIco = Instance.new("ImageLabel", closeBtn)
-	closeIco.Size = UDim2.fromOffset(20, 20)
+	closeIco.Size = UDim2.fromOffset(24, 24)
 	closeIco.AnchorPoint = Vector2.new(0.5, 0.5)
 	closeIco.Position = UDim2.new(0.5, 0, 0.5, 0)
 	closeIco.BackgroundTransparency = 1
@@ -7673,6 +7692,7 @@ do
 		{ "negro_bg",    "Fondo Black And White..png" },
 		{ "rosa_bg",     "Fondo Rosa.png" },
 		{ "tag_icon",    "Icono Tag.png" },
+		{ "wifi",        "Wifi Icon.png" },
 		{ "joinHover",   "Hover boton unirse.png" },
 	}
 	local ICON_VER = 3
@@ -13936,7 +13956,7 @@ end)()
 		hud.Name = "PrismHUD"
 		hud.AnchorPoint = Vector2.new(1, 0)
 		hud.Position = UDim2.new(1, -12, 0, 10)            -- esquina superior DERECHA
-		hud.Size = UDim2.fromOffset(60, 40)
+		hud.Size = UDim2.fromOffset(60, 46)
 		hud.AutomaticSize = Enum.AutomaticSize.X
 		hud.BackgroundColor3 = C.bg                          -- fondo SINCRONIZADO con el tema (cambia al cambiar la UI)
 		themed(hud, "BackgroundColor3", "bg")
@@ -13965,10 +13985,10 @@ end)()
 		local lay = Instance.new("UIListLayout", hud)
 		lay.FillDirection = Enum.FillDirection.Horizontal
 		lay.VerticalAlignment = Enum.VerticalAlignment.Center
-		lay.Padding = UDim.new(0, 9)
+		lay.Padding = UDim.new(0, 10)
 		lay.SortOrder = Enum.SortOrder.LayoutOrder
 		local hp = Instance.new("UIPadding", hud)
-		hp.PaddingLeft = UDim.new(0, 13); hp.PaddingRight = UDim.new(0, 13)
+		hp.PaddingLeft = UDim.new(0, 12); hp.PaddingRight = UDim.new(0, 12)
 		hp.PaddingTop = UDim.new(0, 5); hp.PaddingBottom = UDim.new(0, 5)
 
 		local order = 0
@@ -13978,16 +13998,16 @@ end)()
 			local holder = Instance.new("Frame", hud)
 			holder.BackgroundTransparency = 1
 			holder.AutomaticSize = Enum.AutomaticSize.X
-			holder.Size = UDim2.fromOffset(0, 24)
+			holder.Size = UDim2.fromOffset(0, 28)
 			holder.LayoutOrder = order
 			local hl = Instance.new("UIListLayout", holder)
 			hl.FillDirection = Enum.FillDirection.Horizontal
 			hl.VerticalAlignment = Enum.VerticalAlignment.Center
-			hl.Padding = UDim.new(0, 5)
+			hl.Padding = UDim.new(0, 6)
 			local ic = Instance.new("TextLabel", holder)
 			ic.BackgroundTransparency = 1
 			ic.AutomaticSize = Enum.AutomaticSize.X
-			ic.Size = UDim2.fromOffset(0, 24)
+			ic.Size = UDim2.fromOffset(0, 28)
 			ic.Font = Enum.Font.GothamBold
 			ic.TextSize = 15
 			ic.TextColor3 = C.subtext
@@ -13996,40 +14016,46 @@ end)()
 			if drawFn then
 				ic.Text = ""
 				ic.AutomaticSize = Enum.AutomaticSize.None
-				ic.Size = UDim2.fromOffset(20, 20)
+				ic.Size = UDim2.fromOffset(22, 22)
 				pcall(drawFn, ic)
+			elseif not emoji then
+				ic:Destroy()                     -- sin icono (p.ej. FPS)
 			else
 				ic.Text = emoji
+				ic.AutomaticSize = Enum.AutomaticSize.None
+				ic.Size = UDim2.fromOffset(20, 20)
 			end
 			local v = Instance.new("TextLabel", holder)
 			v.BackgroundTransparency = 1
 			v.AutomaticSize = Enum.AutomaticSize.X
-			v.Size = UDim2.fromOffset(0, 24)
+			v.Size = UDim2.fromOffset(0, 28)
 			v.Font = Enum.Font.GothamBold
 			v.Text = text
 			v.TextSize = 14
-			v.TextColor3 = valueColor or Color3.fromRGB(236, 238, 242)
+			v.TextXAlignment = Enum.TextXAlignment.Left
+			v.TextColor3 = valueColor or C.text
 			v.LayoutOrder = 2
 			return v
 		end
 		local function divider()
 			order += 1
 			local d = Instance.new("Frame", hud)
-			d.Size = UDim2.fromOffset(1, 18)
-			d.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
-			d.BackgroundTransparency = 0.8
+			d.Size = UDim2.fromOffset(1, 20)
+			d.BackgroundColor3 = C.border
+			themed(d, "BackgroundColor3", "border")
+			d.BackgroundTransparency = 0.35
 			d.BorderSizePixel = 0
 			d.LayoutOrder = order
 		end
 
 		-- ICONO FPS dibujado: 3 barritas tipo gráfico (acento, temable).
 		local function drawBars(parent)
-			local alturas = { 6, 10, 14 }
+			local alturas = { 8, 12, 16 }
 			for i = 1, 3 do
 				local bar = Instance.new("Frame", parent)
 				bar.AnchorPoint = Vector2.new(0, 1)
-				bar.Position = UDim2.new(0, (i - 1) * 5 + 1, 1, -1)
-				bar.Size = UDim2.fromOffset(3, alturas[i])
+				bar.Position = UDim2.new(0, (i - 1) * 6 + 2, 1, -2)
+				bar.Size = UDim2.fromOffset(4, alturas[i])
 				bar.BorderSizePixel = 0
 				bar.BackgroundColor3 = C.accent
 				themed(bar, "BackgroundColor3", "accent")
@@ -14082,13 +14108,29 @@ end)()
 			end)
 		end)
 		divider()
-		pingLabel    = cell("~", "— ms", C.text)
+		pingLabel    = cell(nil, "— ms", C.text, function(parent)
+			local img = Instance.new("ImageLabel", parent)
+			img.Size = UDim2.fromScale(1, 1)
+			img.BackgroundTransparency = 1
+			img.ScaleType = Enum.ScaleType.Fit
+			img.ResampleMode = Enum.ResamplerMode.Default
+			img.Image = (_G.NXIcons and _G.NXIcons.wifi) or ""
+			img.ImageColor3 = C.accent
+			themed(img, "ImageColor3", "accent")
+			task.spawn(function()
+				while not (_G.NXIcons and _G.NXIcons.wifi and _G.NXIcons.wifi ~= "") do
+					if _G.NXAlive == false then return end
+					task.wait(0.1)
+				end
+				if img and img.Parent then img.Image = _G.NXIcons.wifi end
+			end)
+		end)
 		divider()
-		fpsLabel     = cell(nil, "— FPS", Color3.fromRGB(255, 255, 255), drawBars)
+		fpsLabel     = cell(nil, "— FPS", C.text)
 		onRepaint(function()
 			if playersLabel and playersLabel.Parent then playersLabel.TextColor3 = C.text end
 			if pingLabel and pingLabel.Parent then pingLabel.TextColor3 = C.text end
-			-- fpsLabel color is managed dynamically by RenderStepped
+			if fpsLabel and fpsLabel.Parent then fpsLabel.TextColor3 = C.text end
 		end)
 
 		-- helper: botón de icono redondo (oscuro), con imagen (rbxassetid), dibujo
@@ -14096,32 +14138,33 @@ end)()
 		local function iconButton(emoji, imageId, onClick, bgColor, drawFn)
 			order += 1
 			local b = Instance.new("TextButton", hud)
-			b.Size = UDim2.fromOffset(28, 28)
+			b.Size = UDim2.fromOffset(36, 36)
 			b.AutoButtonColor = false
 			b.Text = ""
 			b.LayoutOrder = order
-			b.BackgroundTransparency = 0
+			b.BackgroundTransparency = 1                     -- sin fondo: solo el icono
 			if bgColor then
 				b.BackgroundColor3 = bgColor            -- color fijo (p.ej. blurple de Discord)
 			else
 				b.BackgroundColor3 = C.surface
 				themed(b, "BackgroundColor3", "surface") -- se adapta al tema
 			end
-			local cc = Instance.new("UICorner", b); cc.CornerRadius = UDim.new(0, 14)
+			local cc = Instance.new("UICorner", b); cc.CornerRadius = UDim.new(0, 8)
 			local content
 			if imageId and imageId ~= "" then
 				content = Instance.new("ImageLabel", b)
 				content.BackgroundTransparency = 1
 				content.AnchorPoint = Vector2.new(0.5, 0.5)
 				content.Position = UDim2.fromScale(0.5, 0.5)
-				content.Size = UDim2.fromScale(0.64, 0.64)
+				content.Size = UDim2.fromScale(0.62, 0.62)
+				content.ScaleType = Enum.ScaleType.Fit
 				content.Image = imageId
 			elseif drawFn then
 				content = Instance.new("Frame", b)
 				content.BackgroundTransparency = 1
 				content.AnchorPoint = Vector2.new(0.5, 0.5)
 				content.Position = UDim2.fromScale(0.5, 0.5)
-				content.Size = UDim2.fromScale(0.82, 0.82)
+				content.Size = UDim2.fromScale(0.62, 0.62)
 				pcall(drawFn, content)
 			else
 				content = Instance.new("TextLabel", b)
@@ -14164,8 +14207,7 @@ end)()
 			end)
 		end
 		divider()
-		local discBtn = iconButton(nil, DISCORD_LOGO_ID, openDiscord, Color3.fromRGB(88, 101, 242), drawBubble)  -- blurple Discord
-		discBtn.Size = UDim2.fromOffset(32, 28)
+		local discBtn = iconButton(nil, DISCORD_LOGO_ID, openDiscord, nil, drawBubble)  -- fondo del tema (sin bloque morado)
 		task.spawn(function()
 			while not (_G.NXIcons and _G.NXIcons.discord and _G.NXIcons.discord ~= "") do
 				if _G.NXAlive == false then return end
@@ -14178,7 +14220,7 @@ end)()
 					img.BackgroundTransparency = 1
 					img.AnchorPoint = Vector2.new(0.5, 0.5)
 					img.Position = UDim2.fromScale(0.5, 0.5)
-					img.Size = UDim2.fromScale(0.72, 0.72)
+					img.Size = UDim2.fromScale(0.62, 0.62)
 					img.ScaleType = Enum.ScaleType.Fit
 					img.ResampleMode = Enum.ResamplerMode.Default
 					img.Image = _G.NXIcons.discord
@@ -14205,7 +14247,7 @@ end)()
 				tagBtnContent.ImageTransparency = myTagOn and 0 or 0.5
 			end
 			if tagBtn then
-				tagBtn.BackgroundTransparency = myTagOn and 0 or 0.4
+				tagBtn.BackgroundTransparency = 1
 			end
 			if tagPanelLabel then tagPanelLabel.Text = myTagOn and "Hide Tag" or "Show Tag" end
 		end)
@@ -14213,7 +14255,7 @@ end)()
 			if tagBtnContent and tagBtnContent:IsA("ImageLabel") then
 				tagBtnContent.ImageTransparency = 0.5
 			end
-			tagBtn.BackgroundTransparency = 0.4
+			tagBtn.BackgroundTransparency = 1
 		end
 		task.spawn(function()
 			local tries = 0
@@ -14243,46 +14285,68 @@ end)()
 				end
 			end
 		end)
+		-- Tooltip flotante: DEBAJO del icono, centrado, separado 7 px del panel.
+		-- Vive en el ScreenGui (no en el HUD) para no alterar su layout.
 		local tagPanel = Instance.new("Frame", gui)
 		tagPanel.Name = "TagPanel"
 		tagPanel.AnchorPoint = Vector2.new(0.5, 0)
-		tagPanel.Size = UDim2.fromOffset(80, 28)
-		tagPanel.BackgroundColor3 = C.surface
-		themed(tagPanel, "BackgroundColor3", "surface")
-		tagPanel.BackgroundTransparency = 0.1
+		tagPanel.AutomaticSize = Enum.AutomaticSize.X
+		tagPanel.Size = UDim2.fromOffset(0, 26)
+		tagPanel.BackgroundColor3 = C.bg
+		themed(tagPanel, "BackgroundColor3", "bg")
+		tagPanel.BackgroundTransparency = 1
 		tagPanel.BorderSizePixel = 0
 		tagPanel.Visible = false
-		tagPanel.ZIndex = tagBtn.ZIndex + 5
-		Instance.new("UICorner", tagPanel).CornerRadius = UDim.new(0, 8)
+		tagPanel.ZIndex = 50
+		Instance.new("UICorner", tagPanel).CornerRadius = UDim.new(0, 6)
+		local tpPad = Instance.new("UIPadding", tagPanel)
+		tpPad.PaddingLeft = UDim.new(0, 10); tpPad.PaddingRight = UDim.new(0, 10)
 		local tagPanelStroke = Instance.new("UIStroke", tagPanel)
 		tagPanelStroke.Thickness = 1
-		tagPanelStroke.Color = Color3.fromRGB(255, 255, 255)
-		tagPanelStroke.Transparency = 0.7
+		tagPanelStroke.Color = C.border
+		themed(tagPanelStroke, "Color", "border")
+		tagPanelStroke.Transparency = 1
 		tagPanelLabel = Instance.new("TextLabel", tagPanel)
-		tagPanelLabel.Size = UDim2.fromScale(1, 1)
+		tagPanelLabel.AutomaticSize = Enum.AutomaticSize.X
+		tagPanelLabel.Size = UDim2.fromScale(0, 1)
 		tagPanelLabel.BackgroundTransparency = 1
 		tagPanelLabel.Font = Enum.Font.GothamMedium
-		tagPanelLabel.TextSize = 11
+		tagPanelLabel.TextSize = 12
+		tagPanelLabel.TextXAlignment = Enum.TextXAlignment.Center
 		tagPanelLabel.TextColor3 = C.text
 		themed(tagPanelLabel, "TextColor3", "text")
+		tagPanelLabel.TextTransparency = 1
+		tagPanelLabel.ZIndex = 51
 		tagPanelLabel.Text = myTagOn and "Hide Tag" or "Show Tag"
-		track(tagBtn.MouseEnter:Connect(function()
-			local hudPos = hud.AbsolutePosition
-			local hudSize = hud.AbsoluteSize
-			local btnPos = tagBtn.AbsolutePosition
-			local btnSize = tagBtn.AbsoluteSize
-			tagPanel.Position = UDim2.fromOffset(
-				btnPos.X + btnSize.X / 2 - 40,
-				hudPos.Y + hudSize.Y + 6
-			)
-			tagPanelLabel.Text = myTagOn and "Hide Tag" or "Show Tag"
-			tagPanel.Visible = true
-		end))
-		track(tagBtn.MouseLeave:Connect(function()
-			task.delay(0.15, function()
-				if tagPanel then tagPanel.Visible = false end
-			end)
-		end))
+		local TIP_GAP, TIP_SLIDE = 7, 4
+		local tipToken = 0
+		local function tipTo(show)
+			tipToken += 1
+			local my = tipToken
+			-- AbsolutePosition excluye el inset de la topbar de Roblox; con
+			-- IgnoreGuiInset hay que restar el origen del propio ScreenGui.
+			local o  = gui.AbsolutePosition
+			local cx = tagBtn.AbsolutePosition.X + tagBtn.AbsoluteSize.X / 2 - o.X
+			local y  = hud.AbsolutePosition.Y + hud.AbsoluteSize.Y + TIP_GAP - o.Y
+			local ti = TweenInfo.new(0.16, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
+			if show then
+				tagPanelLabel.Text = myTagOn and "Hide Tag" or "Show Tag"
+				tagPanel.Position = UDim2.fromOffset(cx, y - TIP_SLIDE)
+				tagPanel.Visible = true
+				TweenService:Create(tagPanel, ti, { Position = UDim2.fromOffset(cx, y), BackgroundTransparency = 0.05 }):Play()
+				TweenService:Create(tagPanelLabel, ti, { TextTransparency = 0 }):Play()
+				TweenService:Create(tagPanelStroke, ti, { Transparency = 0.4 }):Play()
+			else
+				TweenService:Create(tagPanel, ti, { Position = UDim2.fromOffset(cx, y - TIP_SLIDE), BackgroundTransparency = 1 }):Play()
+				TweenService:Create(tagPanelLabel, ti, { TextTransparency = 1 }):Play()
+				TweenService:Create(tagPanelStroke, ti, { Transparency = 1 }):Play()
+				task.delay(0.17, function()
+					if my == tipToken and tagPanel then tagPanel.Visible = false end
+				end)
+			end
+		end
+		track(tagBtn.MouseEnter:Connect(function() tipTo(true) end))
+		track(tagBtn.MouseLeave:Connect(function() tipTo(false) end))
 
 		-- Destapa el límite de FPS del cliente (si el executor lo permite) para que el
 		-- contador muestre los FPS REALES, sin tope de 240. Falla en silencio.
@@ -14383,7 +14447,7 @@ end)()
 	-- ancho REAL disponible y elige el texto MÁS LARGO que quepa entero.
 	local FORMS = { "Roblox Profile Analyzer", "Profile Analyzer", "Analyzer", "NX" }
 	title.Position       = UDim2.new(0, 14, 0, 0)
-	title.Size           = UDim2.new(1, -80, 1, 0)
+	title.Size           = UDim2.new(1, -124, 1, 0)
 	title.TextTruncate   = Enum.TextTruncate.AtEnd
 	title.TextXAlignment = Enum.TextXAlignment.Left
 	local function widthOf(s)
