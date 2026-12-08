@@ -3211,6 +3211,7 @@ local function cleanupAll()
 	cancelAllInfinites()
 	pcall(function() if _G.NXScan and _G.NXScan.stop then _G.NXScan.stop() end end)
 	pcall(function() if _G.NXV2 and _G.NXV2.stop then _G.NXV2.stop() end end)
+	pcall(function() if _G.NXQuick and _G.NXQuick.stop then _G.NXQuick.stop() end end)
 	-- Los Head Tags tienen su propio RenderStepped, conexiones de Players y un
 	-- refresco HTTP. Destruir solo la GUI no los detenía, así que al cerrar el
 	-- Analyzer quedaban activos en segundo plano durante toda la sesión.
@@ -11248,6 +11249,394 @@ _G.NXAnalyze = function(input, source)
 		showPage(profilePage)       -- ir a Perfil (ya pinta la pestaña activa)
 	end)
 	analyze(input)
+end
+
+-- ====================== QUICK ANALYZE (menú del juego al pulsar un jugador) ======================
+-- Integra un botón "Analizar" en el menú propio del juego
+-- (PlayerGui.click_the_player.display.bg.profile.list) y lo ordena:
+--   info · Clone avatar · Analizar · Grab (sin la columna "Grab") · Volume.
+-- No toca remotes ni scripts del juego: sus botones siguen funcionando igual.
+-- El UserId sale de display.player_info (NumberValue) o, si falla, de la
+-- miniatura del avatar (rbxthumb://...id=N). Todo se revierte al cerrar.
+do
+	local Q = { conns = {}, applied = {} }
+	local function qc(c) Q.conns[#Q.conns + 1] = c; return c end
+
+	local function targetId(display)
+		local pi = display:FindFirstChild("player_info")
+		local id = pi and tonumber(pi.Value)
+		if id and id > 0 then return math.floor(id) end
+		local ok, img = pcall(function()
+			return display.bg.profile.list.info.avatar.Image
+		end)
+		id = ok and tonumber(tostring(img):match("[?&]id=(%d+)"))
+		return id
+	end
+
+	local function apply(display)
+		local list = display:FindFirstChild("bg") and display.bg:FindFirstChild("profile")
+			and display.bg.profile:FindFirstChild("list")
+		if not list then return end
+		local info, clone = list:FindFirstChild("info"), list:FindFirstChild("clone_avatar")
+		local grab, volume = list:FindFirstChild("grab"), list:FindFirstChild("volume")
+		if not clone then return end
+		local st = Q.applied[display]
+		if st and st.btnFrame and st.btnFrame.Parent then
+			-- Ya aplicado: solo re-imponer la columna oculta por si el juego la reseteó.
+			if st.title then st.title.Visible = false end
+			if Q.skin then pcall(Q.skin, display, st) end
+			return
+		end
+		st = { lo = {} }
+		Q.applied[display] = st
+
+		-- Orden explícito (antes todos tenían LayoutOrder 0).
+		local orden = { info, clone, nil, grab, volume }
+		for i, f in pairs(orden) do
+			if f then st.lo[f] = f.LayoutOrder; f.LayoutOrder = i end
+		end
+
+		-- Columna "Grab": se oculta el título y la lista ocupa todo el ancho.
+		local gbg = grab and grab:FindFirstChild("bg")
+		local title = gbg and gbg:FindFirstChild("title")
+		local glist = gbg and gbg:FindFirstChild("list")
+		if title and glist then
+			st.title, st.titleVis = title, title.Visible
+			st.glist, st.gSize, st.gPos = glist, glist.Size, glist.Position
+			title.Visible = false
+			glist.Position = UDim2.new(0, 0, glist.Position.Y.Scale, glist.Position.Y.Offset)
+			glist.Size = UDim2.new(1, 0, glist.Size.Y.Scale, glist.Size.Y.Offset)
+		end
+
+		-- Botón "Analizar": copia del contenedor de "Clone avatar" para heredar
+		-- exactamente el estilo del juego. Se quitan scripts que pudiera traer.
+		local f = clone:Clone()
+		for _, d in ipairs(f:GetDescendants()) do
+			if d:IsA("LuaSourceContainer") then d:Destroy() end
+		end
+		f.Name = "nx_analyze"
+		f.LayoutOrder = 3
+		local btn = f:FindFirstChild("activate")
+		if not (btn and btn:IsA("GuiButton")) then f:Destroy(); return end
+		btn.Text = "Analizar"
+		f.Parent = list
+		st.btnFrame = f
+		qc(btn.Activated:Connect(function()
+			local id = targetId(display)
+			if not id then
+				if _G.NXToast then pcall(_G.NXToast, "shield", "No se pudo leer el UserId del jugador.") end
+				return
+			end
+			if NXWin.analyzing then
+				if _G.NXToast then pcall(_G.NXToast, "shield", "Ya hay un análisis en curso.") end
+				return
+			end
+			pcall(function() gui.Enabled = true end)
+			_G.NXAnalyze(tostring(id), "quick")
+		end))
+		pcall(Q.skin, display, st)
+	end
+
+	-- ── Skin: adapta el menú del juego al tema del Analyzer ─────────────
+	-- Solo cambia apariencia (colores, fuente, tamaño de texto, esquinas, borde).
+	-- Cada propiedad original se guarda y se restaura al cerrar el Analyzer.
+	-- Lo añadido lleva el nombre "nx_q" para poder retirarlo limpio.
+	local PROPS = { "BackgroundColor3", "BackgroundTransparency", "BorderSizePixel",
+		"TextColor3", "Font", "TextSize", "TextScaled", "ScrollBarThickness", "ScrollBarImageColor3",
+		"Size", "Position", "AnchorPoint", "CanvasSize", "AutomaticCanvasSize",
+		"TextWrapped", "TextTruncate", "TextXAlignment", "ScrollingEnabled" }
+	local function save(st, inst)
+		st.orig = st.orig or {}
+		if st.orig[inst] then return end
+		local o = {}
+		for _, k in ipairs(PROPS) do
+			local ok, v = pcall(function() return inst[k] end)
+			if ok then o[k] = v end
+		end
+		st.orig[inst] = o
+	end
+	local function setp(st, inst, k, v)
+		if not inst then return end
+		save(st, inst)
+		pcall(function() inst[k] = v end)
+	end
+	local function addOnce(inst, class, props)
+		local e = inst:FindFirstChild("nx_q_" .. class)
+		if not e then
+			e = Instance.new(class)
+			e.Name = "nx_q_" .. class
+			e.Parent = inst
+		end
+		for k, v in pairs(props) do pcall(function() e[k] = v end) end
+		return e
+	end
+	local function isGlow()
+		return THEMES[store.theme] and THEMES[store.theme]._glow or false
+	end
+
+	function Q.skin(display, st)
+		local profile = display.bg.profile
+		local list = profile.list
+		local glow = isGlow()
+		local DSx = _G.NXDS
+		-- Medidas compactas (rejilla de 4 px). Todo en Offset: tamaño fijo y
+		-- legible en cualquier resolución, en vez de % de pantalla.
+		local W, PAD, GAP = 340, 10, 8
+		local H_INFO, H_BTN, H_OPT, H_VOL = 76, 40, 32, 40
+		local N_OPT = 3                      -- opciones de Grab visibles sin scroll
+		local H_GRAB = N_OPT * H_OPT + (N_OPT - 1) * 4 + 8
+		local H = PAD * 2 + H_INFO + H_BTN * 2 + H_GRAB + H_VOL + GAP * 4
+
+		-- Panel contenedor: mismo lenguaje que la ventana del Analyzer.
+		setp(st, list, "AnchorPoint", Vector2.new(0.5, 0.5))
+		setp(st, list, "Position", UDim2.new(0.5, 0, 0.5, 0))
+		setp(st, list, "Size", UDim2.fromOffset(W, H))
+		setp(st, list, "BackgroundColor3", C.bg)
+		setp(st, list, "BackgroundTransparency", glow and 0.12 or 0.02)
+		setp(st, list, "BorderSizePixel", 0)
+		setp(st, list, "ScrollBarThickness", 0)
+		-- Alto exacto al contenido: el panel no debe desplazarse (fix_scroll del juego
+		-- podría agrandar el canvas y dejar "aire" o mover el contenido).
+		setp(st, list, "ScrollingEnabled", false)
+		setp(st, list, "CanvasPosition", Vector2.zero)
+		setp(st, list, "AutomaticCanvasSize", Enum.AutomaticSize.Y)
+		setp(st, list, "CanvasSize", UDim2.new())
+		addOnce(list, "UICorner", { CornerRadius = DSx.corner.md })
+		addOnce(list, "UIStroke", { Color = glow and Color3.new(1, 1, 1) or C.border,
+			Transparency = glow and 0.7 or 0.5, Thickness = 1, ApplyStrokeMode = Enum.ApplyStrokeMode.Border })
+		addOnce(list, "UIPadding", { PaddingTop = UDim.new(0, PAD), PaddingBottom = UDim.new(0, PAD),
+			PaddingLeft = UDim.new(0, PAD), PaddingRight = UDim.new(0, PAD) })
+		local lay = list:FindFirstChildOfClass("UIListLayout")
+		if lay then
+			st.layPad = st.layPad or lay.Padding
+			lay.Padding = UDim.new(0, GAP)
+		end
+
+		local function box(f, h, role, alpha)
+			if not f then return end
+			setp(st, f, "Size", UDim2.new(1, 0, 0, h))
+			setp(st, f, "BackgroundColor3", C[role or "surface"])
+			setp(st, f, "BackgroundTransparency", alpha or 0)
+			setp(st, f, "BorderSizePixel", 0)
+			addOnce(f, "UICorner", { CornerRadius = DSx.corner.sm })
+		end
+		local function txt(t, font, size, color, xAlign)
+			if not t then return end
+			setp(st, t, "BackgroundTransparency", 1)
+			setp(st, t, "Font", font)
+			setp(st, t, "TextScaled", false)
+			setp(st, t, "TextSize", size)
+			setp(st, t, "TextColor3", color or C.text)
+			setp(st, t, "TextWrapped", false)
+			setp(st, t, "TextTruncate", Enum.TextTruncate.AtEnd)
+			if xAlign then setp(st, t, "TextXAlignment", xAlign) end
+		end
+
+		local info = list:FindFirstChild("info")
+		local clone = list:FindFirstChild("clone_avatar")
+		local grab = list:FindFirstChild("grab")
+		local vol = list:FindFirstChild("volume")
+
+		-- Cabecera: avatar 48 px + nombre alineado a la izquierda.
+		if info then
+			box(info, H_INFO, "surface", glow and 0.35 or 0)
+			local av, nm = info:FindFirstChild("avatar"), info:FindFirstChild("name")
+			if av then
+				setp(st, av, "AnchorPoint", Vector2.new(0, 0.5))
+				setp(st, av, "Position", UDim2.new(0, 4, 0.5, 0))
+				setp(st, av, "Size", UDim2.fromOffset(68, 68))
+				setp(st, av, "BackgroundTransparency", 1)
+			end
+			if nm then
+				setp(st, nm, "AnchorPoint", Vector2.new(0, 0))
+				setp(st, nm, "Position", UDim2.new(0, 80, 0, 0))
+				setp(st, nm, "Size", UDim2.new(1, -88, 1, 0))
+				txt(nm, Enum.Font.GothamBold, 20, C.text, Enum.TextXAlignment.Left)
+			end
+		end
+
+		-- Botones de acción.
+		if clone then
+			box(clone, H_BTN, "surface", glow and 0.35 or 0)
+			local a = clone:FindFirstChild("activate")
+			if a then
+				setp(st, a, "Size", UDim2.new(1, 0, 1, 0)); setp(st, a, "Position", UDim2.new())
+				txt(a, Enum.Font.GothamMedium, 15, C.text)
+			end
+		end
+		if st.btnFrame then
+			box(st.btnFrame, H_BTN, "accent", glow and 0.1 or 0)
+			local a = st.btnFrame:FindFirstChild("activate")
+			if a then
+				setp(st, a, "Size", UDim2.new(1, 0, 1, 0)); setp(st, a, "Position", UDim2.new())
+				txt(a, Enum.Font.GothamBold, 15, C.onAccent)
+			end
+		end
+
+		-- Grab: lista compacta de opciones (3 visibles, el resto con scroll).
+		if grab then
+			box(grab, H_GRAB, "surface", glow and 0.35 or 0)
+			local gbg = grab:FindFirstChild("bg")
+			if gbg then
+				setp(st, gbg, "BackgroundTransparency", 1)
+				local gl = gbg:FindFirstChild("list")
+				if gl then
+					setp(st, gl, "Position", UDim2.new(0, 4, 0, 4))
+					setp(st, gl, "Size", UDim2.new(1, -8, 1, -8))
+					setp(st, gl, "BackgroundTransparency", 1)
+					setp(st, gl, "ScrollBarThickness", 2)
+					setp(st, gl, "ScrollBarImageColor3", C.accent)
+					setp(st, gl, "AutomaticCanvasSize", Enum.AutomaticSize.Y)
+					setp(st, gl, "CanvasSize", UDim2.new())
+					local grid = gl:FindFirstChildOfClass("UIGridLayout")
+					if grid then
+						st.gridCell = st.gridCell or grid.CellSize
+						st.gridPad = st.gridPad or grid.CellPadding
+						grid.CellSize = UDim2.new(1, -4, 0, H_OPT)
+						grid.CellPadding = UDim2.fromOffset(0, 4)
+					end
+					for _, b in ipairs(gl:GetChildren()) do
+						if b:IsA("TextButton") then
+							setp(st, b, "BackgroundColor3", C.card or C.bg)
+							setp(st, b, "BackgroundTransparency", 0.4)
+							addOnce(b, "UICorner", { CornerRadius = UDim.new(0, 6) })
+							txt(b, Enum.Font.GothamMedium, 14, C.subtext)
+							if not b:GetAttribute("nx_q_hover") then
+								b:SetAttribute("nx_q_hover", true)
+								qc(b.MouseEnter:Connect(function() b.TextColor3 = C.text; b.BackgroundTransparency = 0.15 end))
+								qc(b.MouseLeave:Connect(function() b.TextColor3 = C.subtext; b.BackgroundTransparency = 0.4 end))
+							end
+						end
+					end
+				end
+			end
+		end
+
+		-- Volumen: pista + tirador. El texto va DENTRO del tirador, en 2 líneas.
+		if vol then
+			box(vol, H_VOL, "surface", glow and 0.35 or 0)
+			local knob = vol:FindFirstChild("drag")
+			if knob then
+				-- Ancho original: el script del juego calcula el volumen con él.
+				setp(st, knob, "Size", UDim2.new(knob.Size.X.Scale, knob.Size.X.Offset, 1, -8))
+				setp(st, knob, "Position", UDim2.new(knob.Position.X.Scale, knob.Position.X.Offset, 0, 4))
+				setp(st, knob, "BackgroundColor3", C.accent)
+				setp(st, knob, "BackgroundTransparency", 0)
+				setp(st, knob, "Font", Enum.Font.GothamMedium)
+				-- El texto del juego ("Volumen (Voz y herramientas)") no cabe a tamaño fijo
+				-- en el tirador (~64 px): se escala dentro de su caja, máx. 11 px.
+				setp(st, knob, "TextScaled", true)
+				addOnce(knob, "UITextSizeConstraint", { MaxTextSize = 11, MinTextSize = 6 })
+				setp(st, knob, "TextWrapped", true)
+				setp(st, knob, "TextColor3", C.onAccent)
+				addOnce(knob, "UICorner", { CornerRadius = UDim.new(0, 6) })
+			end
+		end
+
+		-- "<" pegado a la esquina superior izquierda del panel.
+		local exit = profile:FindFirstChild("exit")
+		if exit then
+			setp(st, exit, "AnchorPoint", Vector2.new(1, 0))
+			setp(st, exit, "Position", UDim2.new(0.5, -(W / 2) - 6, 0.5, -(H / 2)))
+			setp(st, exit, "Size", UDim2.fromOffset(40, 40))
+			setp(st, exit, "BackgroundColor3", C.bg)
+			setp(st, exit, "BackgroundTransparency", glow and 0.12 or 0.02)
+			addOnce(exit, "UICorner", { CornerRadius = DSx.corner.sm })
+			txt(exit, Enum.Font.GothamBold, 18, C.subtext)
+		end
+	end
+
+	-- Re-pintar al cambiar de tema (solo si sigue aplicado).
+	onRepaint(function()
+		for display, st in pairs(Q.applied) do
+			if display.Parent then pcall(Q.skin, display, st) end
+		end
+	end)
+
+	local function restore()
+		for display, st in pairs(Q.applied) do
+			pcall(function()
+				if st.btnFrame then st.btnFrame:Destroy() end
+				for inst, o in pairs(st.orig or {}) do
+					if inst.Parent then
+						for k, v in pairs(o) do pcall(function() inst[k] = v end) end
+						for _, ch in ipairs(inst:GetChildren()) do
+							if ch.Name:sub(1, 5) == "nx_q_" then ch:Destroy() end
+						end
+					end
+				end
+				local lay = display:FindFirstChild("bg") and display.bg.profile.list:FindFirstChildOfClass("UIListLayout")
+				if lay and st.layPad then lay.Padding = st.layPad end
+				local gl = display.bg.profile.list:FindFirstChild("grab")
+				local grid = gl and gl:FindFirstChild("bg") and gl.bg:FindFirstChild("list")
+					and gl.bg.list:FindFirstChildOfClass("UIGridLayout")
+				if grid and st.gridCell then grid.CellSize = st.gridCell; grid.CellPadding = st.gridPad end
+				if st.title then st.title.Visible = st.titleVis end
+				if st.glist then st.glist.Size = st.gSize; st.glist.Position = st.gPos end
+				for f, lo in pairs(st.lo) do if f.Parent then f.LayoutOrder = lo end end
+			end)
+		end
+		Q.applied = {}
+	end
+
+	local function hook(ctp)
+		local function try()
+			local d = ctp:FindFirstChild("display")
+			if d then pcall(apply, d) end
+		end
+		try()
+		-- Cada vez que el menú se abre (bg visible) se re-verifica el estado.
+		local d0 = ctp:FindFirstChild("display")
+		local bg0 = d0 and d0:FindFirstChild("bg")
+		if bg0 then
+			qc(bg0:GetPropertyChangedSignal("Visible"):Connect(function()
+				if bg0.Visible then Q.openedAt = os.clock(); task.defer(try) end
+			end))
+			-- Clic fuera del panel (en el mundo 3D) → cerrar como lo haría "<".
+			qc(UserInputService.InputBegan:Connect(function(inp, gp)
+				if gp or not bg0.Visible then return end
+				local t = inp.UserInputType
+				if t ~= Enum.UserInputType.MouseButton1 and t ~= Enum.UserInputType.Touch then return end
+				if Q.openedAt and os.clock() - Q.openedAt < 0.3 then return end  -- el clic que lo abrió
+				local list = bg0:FindFirstChild("profile") and bg0.profile:FindFirstChild("list")
+				local exit = bg0:FindFirstChild("profile") and bg0.profile:FindFirstChild("exit")
+				if not list then return end
+				local p = inp.Position
+				local function inside(g)
+					if not g then return false end
+					local a, z = g.AbsolutePosition, g.AbsoluteSize
+					return p.X >= a.X and p.X <= a.X + z.X and p.Y >= a.Y and p.Y <= a.Y + z.Y
+				end
+				if inside(list) or inside(exit) then return end
+				-- Preferir el propio botón del juego (su script hace el cierre completo).
+				local fired = false
+				if exit and firesignal then
+					fired = pcall(firesignal, exit.MouseButton1Click)
+						or pcall(firesignal, exit.Activated)
+				end
+				if not fired then bg0.Visible = false end
+			end))
+		end
+		qc(ctp.DescendantAdded:Connect(function(x)
+			if x.Name == "display" or x.Name == "list" or x.Name == "clone_avatar" then
+				task.defer(try)
+			end
+		end))
+	end
+
+	local ctp = playerGui:FindFirstChild("click_the_player")
+	if ctp then hook(ctp) end
+	-- El juego puede recrearlo al reaparecer (ResetOnSpawn).
+	qc(playerGui.ChildAdded:Connect(function(c)
+		if c.Name == "click_the_player" then task.defer(hook, c) end
+	end))
+
+	function Q.stop()
+		for _, c in ipairs(Q.conns) do pcall(function() c:Disconnect() end) end
+		Q.conns = {}
+		restore()
+	end
+	_G.NXQuick = Q
 end
 
 -- ── NXCore integration: avisos + panel admin ─────────────────
