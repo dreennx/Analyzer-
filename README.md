@@ -3,7 +3,7 @@
 
 <p align="center">
   <b>Analizador de perfiles públicos de Roblox</b><br>
-  Script Luau con UI premium, múltiples temas y validación de datos en tiempo real.
+  Script Luau con interfaz minimalista, 13 temas y validación de datos en tiempo real.
 </p>
 
 <p align="center">
@@ -16,61 +16,64 @@
 
 ## ¿Qué es?
 
-NX Analyzer es un script de Luau que analiza perfiles públicos de Roblox desde el cliente. Recopila información pública (amigos, seguidores, grupos, badges, juegos creados, avatar, etc.) y la presenta en una interfaz visual con animaciones, sistema de puntuación de riesgo y validación de integridad de datos.
+NX Analyzer es un script de Luau que analiza perfiles públicos de Roblox desde el cliente. Reúne solo información pública (perfil, amigos, seguidores, grupos, badges, juegos, inventario y avatar) y la muestra en una interfaz limpia, con puntuación de riesgo y validación de cada dato recibido.
+
+## Pestañas
+
+| Pestaña | Contenido |
+|---------|-----------|
+| **Perfil** | ID, username, display name, fecha de creación, edad de la cuenta, descripción, verificación, presencia y avatar. |
+| **Estadísticas** | Amigos, seguidores, seguidos, grupos, badges y juegos creados. |
+| **Items** | Inventario público y valor (datos de Rolimons cuando están disponibles). |
+| **Análisis** | Puntuación de riesgo por factores (antigüedad, actividad, historial, red social, etc.). |
+| **Huella** | Huella digital pública del perfil: historial de nombres y cambios detectados entre análisis. |
+| **Ajustes** | Tema, animaciones, head tags, intro y herramienta de reparación (RPA). |
 
 ## Características
 
-- **Análisis de perfil completo** — ID, username, display name, fecha de creación, edad de cuenta, descripción, suscripción Premium y más.
-- **Puntuación de riesgo** — Evalúa el perfil con un score basado en antigüedad, actividad, amigos, badges y otros factores.
-- **NX Shields (Validación de datos)** — Sistema de integridad que verifica cada dato recibido de la API. Detecta respuestas corruptas, vacías o manipuladas.
-- **NX Intel** — Historial de usernames e inteligencia sobre cambios de nombre, con persistencia local.
-- **NX Head Tags** — Tags visuales sobre los jugadores en el servidor.
-- **NX Scan** — Animación identitaria de escaneo con 3 nodos que corre al iniciar un análisis.
-- **Username Decoder** — Análisis del patrón del nombre de usuario.
-- **Sistema de banneo** — Blocklist remota (`banned.json`) con verificación de amigos en común.
-- **8 temas visuales** — Negro, Azul, Verde, Tor, Rojo, Morado, Cyan y Rosa. Cambio en vivo sin recargar.
-- **Persistencia local** — Guarda preferencias (tema, animaciones, head tags) en archivo JSON con backup automático.
-- **Animaciones premium** — Smoosh drag, fade escalonado de tarjetas (stagger), transiciones entre tabs, hover con UIStroke animado. Toggle global para desactivarlas.
-- **Panel de administración** — Configuraciones avanzadas y toggles internos.
+- **Quick Analyze**: añade un botón **Analizar** al menú que aparece al hacer clic sobre un jugador; analiza su perfil al instante. El menú se adapta al tema del Analyzer y se cierra al pulsar fuera.
+- **Lista de jugadores**: los jugadores del servidor en tarjetas, con acceso directo al análisis.
+- **NX Shields**: verifica la integridad de cada respuesta de la API y descarta datos vacíos, corruptos o inconsistentes. No muestra datos inventados.
+- **NX Intel**: historial de usernames y cambios de perfil, guardado en local.
+- **NX Head Tags**: tags visuales sobre los jugadores, sincronizados desde un repositorio remoto.
+- **Username Decoder**: analiza el patrón del nombre de usuario.
+- **RPA (Reparar)**: en Ajustes. Revisa y repara la configuración local, la caché de iconos y fondos, y el estado de la UI.
+- **Avisos remotos**: mensajes del desarrollador que se muestran dentro del Analyzer.
+- **13 temas**: cambio en vivo sin recargar.
+- **Interfaz**: pestañas a todo el ancho que se adaptan al redimensionar, arrastre suave de la ventana, feedback de hover, transiciones fluidas y sin animaciones de rebote. Las animaciones se pueden desactivar.
+- **Iconos y fondos con caché**: se cargan desde disco al instante, se verifican y se vuelven a descargar si el archivo está dañado.
+- **Persistencia local**: guarda tus preferencias en JSON con copia de seguridad automática.
+
+## Temas
+
+Negro · Azul · Verde · Tor (por defecto) · Rojo · Morado · Cyan · Rosa · Arctic · Naranja · Tokyo · Claro · NX
 
 ## Estructura
 
 ```
-├── ANALYZER.lua        # Script principal (~13.6K líneas)
-├── banned.json         # Blocklist de IDs baneados
-├── assets/
-│   └── icons/          # Iconos de la UI (PNG)
+├── ANALYZER.lua        # Script principal (~16.7K líneas)
+├── assets/             # Iconos y recursos de la UI
 └── LICENSE             # All Rights Reserved
 ```
 
-## Temas disponibles
-
-| Tema | Acento |
-|------|--------|
-| Negro | Gris claro |
-| Azul | Azul Discord |
-| Verde | Verde esmeralda |
-| Tor | Morado oscuro (default) |
-| Rojo | Rojo intenso |
-| Morado | Violeta |
-| Cyan | Turquesa |
-| Rosa | Rosa neón |
-
 ## Requisitos
 
-- Roblox con un executor que soporte Luau.
-- Funciones opcionales del executor: `writefile`, `readfile`, `isfile` (para persistencia), `getsynasset`/`getcustomasset` (para iconos).
+- Roblox con un executor compatible con Luau y peticiones HTTP.
+- Opcional: `writefile` / `readfile` / `isfile` (persistencia y caché) y `getcustomasset` (iconos y fondos).
 
 ## Uso
 
-1. Copia el contenido de `ANALYZER.lua` en tu executor.
-2. Ejecuta el script dentro de una partida de Roblox.
-3. Ingresa el username o ID del perfil a analizar.
-4. Revisa los resultados en las pestañas: **Perfil**, **Análisis** y **Admin**.
+1. Ejecuta `ANALYZER.lua` en tu executor dentro de una partida.
+2. Escribe el username o el ID del perfil, o haz clic sobre un jugador y pulsa **Analizar**.
+3. Revisa los resultados en las pestañas.
+
+## Privacidad
+
+El Analyzer solo consulta endpoints públicos. **No lee ni envía tu cookie de sesión ni tus credenciales.**
 
 ## Licencia
 
-Este proyecto está bajo licencia propietaria. Todos los derechos reservados. Ver [LICENSE](LICENSE) para más detalles.
+Licencia propietaria. Todos los derechos reservados. Consulta [LICENSE](LICENSE).
 
 ---
 
