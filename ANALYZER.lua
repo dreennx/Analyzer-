@@ -373,10 +373,50 @@ do
 -- ds·nx·9f2b1
 	local DS = {}
 
-	DS.corner = { sm = UDim.new(0, 6), md = UDim.new(0, 8), lg = UDim.new(0, 12), pill = UDim.new(1, 0) }
+	-- Rejilla de 4 px: todo espaciado/radio es múltiplo de 4 (coherencia visual).
+	DS.corner = { sm = UDim.new(0, 8), md = UDim.new(0, 12), lg = UDim.new(0, 16), pill = UDim.new(1, 0) }
 	DS.text   = { xs = 10, sm = 11, md = 13, lg = 15, xl = 18, title = 16 }
-	DS.space  = { xs = 4, sm = 6, md = 8, lg = 12, xl = 16 }
-	DS.pad    = { card = 12, section = 14 }
+	DS.space  = { xs = 4, sm = 8, md = 8, lg = 12, xl = 16 }
+	DS.pad    = { card = 12, section = 16 }
+	DS.h      = { row = 28, button = 32, title = 20, header = 24 }   -- alturas compartidas
+	-- Movimiento unificado: misma curva y duraciones en toda la UI.
+	DS.motion = {
+		fast = TweenInfo.new(0.12, Enum.EasingStyle.Quint, Enum.EasingDirection.Out),
+		base = TweenInfo.new(0.22, Enum.EasingStyle.Quint, Enum.EasingDirection.Out),
+		slow = TweenInfo.new(0.32, Enum.EasingStyle.Quint, Enum.EasingDirection.Out),
+	}
+	-- Sin animación de escala en botones (decisión de diseño: nada de rebote/estiramiento).
+	function DS.press(btn) end
+	-- Hover + press para cualquier GuiButton. Restaura al color de rol del tema
+	-- (no a un color capturado) para no romperse tras cambiar de tema.
+	function DS.interact(btn, role, mode)
+		if btn:GetAttribute("_nxInteract") then return end
+		btn:SetAttribute("_nxInteract", true)
+		local hovering = false
+		local function anim() return store.animations ~= false end
+		local function tw(inst, info, props)
+			if anim() then TweenService:Create(inst, info, props):Play()
+			else for k, v in pairs(props) do inst[k] = v end end
+		end
+		local function rest()
+			if mode == "ghost" then return { BackgroundTransparency = 1 } end
+			return { BackgroundColor3 = C[role] or btn.BackgroundColor3 }
+		end
+		local function hot()
+			if mode == "ghost" then return { BackgroundTransparency = 0.88 } end
+			local base = C[role] or btn.BackgroundColor3
+			local lum = base.R * 0.299 + base.G * 0.587 + base.B * 0.114
+			return { BackgroundColor3 = lum > 0.6 and DS.darken(base, 0.08) or DS.lighten(base, 0.08) }
+		end
+		btn.MouseEnter:Connect(function() hovering = true; tw(btn, DS.motion.fast, hot()) end)
+		btn.MouseLeave:Connect(function()
+			hovering = false
+			tw(btn, DS.motion.base, rest())
+		end)
+		btn.MouseButton1Up:Connect(function()
+			if not hovering then tw(btn, DS.motion.base, rest()) end
+		end)
+	end
 
 	function DS.makeCard(parent, opts)
 		opts = opts or {}
@@ -458,7 +498,7 @@ do
 		opts = opts or {}
 		local row = Instance.new("Frame", parent)
 		if opts.order then row.LayoutOrder = opts.order end
-		row.Size = UDim2.new(1, 0, 0, 26)
+		row.Size = UDim2.new(1, 0, 0, DS.h.row)
 		row.BackgroundTransparency = 1
 		row.ClipsDescendants = true
 		if THEMES[store.theme] and THEMES[store.theme]._glow then
@@ -534,7 +574,7 @@ do
 		opts = opts or {}
 		local btn = Instance.new("TextButton", parent)
 		if opts.order then btn.LayoutOrder = opts.order end
-		btn.Size = opts.size or UDim2.new(0, 0, 0, 30)
+		btn.Size = opts.size or UDim2.new(0, 0, 0, DS.h.button)
 		if not opts.size then btn.AutomaticSize = Enum.AutomaticSize.X end
 		btn.BackgroundColor3 = (style == "primary" and C.accent) or (style == "secondary" and C.surface) or Color3.new(0,0,0)
 		btn.BackgroundTransparency = (style == "ghost") and 1 or 0
@@ -561,18 +601,7 @@ do
 			themed(btn, "TextColor3", "subtext")
 		end
 
-		btn.MouseEnter:Connect(function()
-			if style == "ghost" then
-				btn.BackgroundTransparency = 0.85
-			else
-				btn.BackgroundTransparency = 0
-			end
-		end)
-		btn.MouseLeave:Connect(function()
-			if style == "ghost" then
-				btn.BackgroundTransparency = 1
-			end
-		end)
+		DS.interact(btn, (style == "primary" and "accent") or "surface", style == "ghost" and "ghost" or nil)
 
 		if opts.onClick then btn.MouseButton1Click:Connect(opts.onClick) end
 		return btn
@@ -581,7 +610,7 @@ do
 	function DS.makeSectionHeader(parent, text, order)
 		local h = Instance.new("TextLabel", parent)
 		h.LayoutOrder = order or 0
-		h.Size = UDim2.new(1, 0, 0, 22); h.BackgroundTransparency = 1
+		h.Size = UDim2.new(1, 0, 0, DS.h.header); h.BackgroundTransparency = 1
 		h.Font = Enum.Font.GothamBold; h.TextSize = DS.text.sm; h.TextColor3 = C.subtext
 		h.Text = string.upper(text); h.TextXAlignment = Enum.TextXAlignment.Left
 		themed(h, "TextColor3", "subtext")
@@ -837,12 +866,25 @@ end
 -- fallback game:HttpGet, así que el fallback estaba muerto. Ahora se intenta
 -- siempre que el primer método no traiga cuerpo. Un cuerpo VACÍO cuenta como
 -- fallo (no como "respuesta válida sin datos").
-local function rawGet(url)
+-- ====================== NX HTTP CORE ======================
+-- Capa única por la que pasan TODOS los GET:
+--   • caché en memoria (30 s) de respuestas 2xx → menos peticiones repetidas
+--   • deduplicación: si dos módulos piden la misma URL a la vez, sale 1 petición
+--   • límite de concurrencia (6 en vuelo) → evita ráfagas que disparan 429
+--   • enfriamiento por host tras un 429 → no se martillea a Roblox
+--   • re-resolución tardía de 'request' (executors que lo inyectan tarde)
+--   • cuerpos HTML (páginas de error/challenge) se tratan como fallo
+-- Sin locals de raíz nuevos: el estado vive en _G._NXHttp.
+_G._NXHttp = { cache = {}, n = 0, inflight = {}, cool = {}, active = 0, MAX = 6, TTL = 30 }
+_G._NXHttp.raw = function(url)
 	local domain = url:match("https?://([^/]+)")
 	local body, statusCode
 
-	local viaProxy = _G._NX_shouldProxy and _G._NX_shouldProxy(url)
-	if viaProxy and httpRequest then
+	-- [SEGURIDAD] Proxy externo SOLO como respaldo: se intenta primero la petición
+	-- directa a Roblox. Al proxy solo viaja {method,url}; nunca cookies ni CSRF.
+	local function tryProxy()
+		if not (httpRequest and _G._NX_shouldProxy and _G._NX_shouldProxy(url)) then return nil end
+		local pBody, pStatus
 		local proxyUrl = _G._NX_PROXY_URL()
 		local proxyKey = _G._NX_PROXY_KEY()
 		for attempt = 1, 3 do
@@ -860,10 +902,10 @@ local function rawGet(url)
 				Body = HttpService:JSONEncode(proxyBody),
 			})
 			if ok and res then
-				body = res.Body
-				statusCode = res.StatusCode
+				pBody = res.Body
+				pStatus = res.StatusCode
 			end
-			local sc = tonumber(statusCode)
+			local sc = tonumber(pStatus)
 			if not (sc == 429 or sc == 502 or sc == 503 or sc == 504) then break end
 			if attempt < 3 then
 				local waitTime = 0.5 * attempt
@@ -879,16 +921,18 @@ local function rawGet(url)
 				task.wait(waitTime)
 			end
 		end
-		if body and body ~= "" then
-			return body, statusCode
+		if pBody and pBody ~= "" then
+			return pBody, pStatus
 		end
 	end
 
-	if domain and _G._NX_authFailed and _G._NX_authFailed[domain] then
-		if (os.clock() - _G._NX_authFailed[domain]) < 120 then
+	if domain and _G._NX_authFailed and _G._NX_authFailed[url] then
+		if (os.clock() - _G._NX_authFailed[url]) < 120 then
+			local pb, ps = tryProxy()
+			if pb then return pb, ps end
 			return nil, 403
 		else
-			_G._NX_authFailed[domain] = nil
+			_G._NX_authFailed[url] = nil
 		end
 	end
 
@@ -919,15 +963,65 @@ local function rawGet(url)
 	local sc = tonumber(statusCode)
 	if body == nil or body == "" or sc == 403 or sc == 401 then
 		_G._NX_authFailed = _G._NX_authFailed or {}
+		-- [GUARDA] La clave SIEMPRE es la URL exacta; nunca el dominio. Tope de 300 entradas.
+		local nFail = 0
+		for _ in pairs(_G._NX_authFailed) do nFail = nFail + 1 end
+		if nFail > 300 then _G._NX_authFailed = {} end
 		local ok, res = pcall(function() return game:HttpGet(url) end)
 		if ok and type(res) == "string" and res ~= "" then
 			body, statusCode = res, 200
 		elseif domain and (sc == 403 or sc == 401) then
-			_G._NX_authFailed[domain] = os.clock()
+			_G._NX_authFailed[url] = os.clock()   -- por URL, NO por dominio: un 403 de /friends (lista, exige sesión) bloqueaba /friends/count y /followers/count
 		end
+	end
+	if body == nil or body == "" or tonumber(statusCode) == 429 then
+		local pb, ps = tryProxy()
+		if pb then return pb, ps end
 	end
 	if body == nil or body == "" then return nil, statusCode or "connection_failure" end
 	return body, statusCode
+end
+
+local function rawGet(url)
+	if not httpRequest then
+		httpRequest = (syn and syn.request) or http_request or request or (http and http.request)
+	end
+	local H = _G._NXHttp
+	local c = H.cache[url]
+	if c and (os.clock() - c.t) < H.TTL then return c.b, c.s end
+
+	local fl = H.inflight[url]
+	if fl then
+		local t0 = os.clock()
+		while not fl.done and (os.clock() - t0) < 25 do task.wait(0.05) end
+		if fl.done then return fl.b, fl.s end
+	end
+	fl = {}
+	H.inflight[url] = fl
+
+	local host = url:match("https?://([^/]+)") or ""
+	local cd = H.cool[host]
+	if cd and cd > os.clock() then task.wait(math.min(cd - os.clock(), 10)) end
+
+	local t0 = os.clock()
+	while H.active >= H.MAX and (os.clock() - t0) < 15 do task.wait(0.05) end
+	H.active = H.active + 1
+	local ok, b, st = pcall(H.raw, url)
+	H.active = math.max(0, H.active - 1)
+	if not ok then b, st = nil, "error" end
+
+	if type(b) == "string" and b:match("^%s*<!?[%a]") then b = nil; st = st or "html" end
+	local sc = tonumber(st)
+	if sc == 429 then H.cool[host] = os.clock() + 2 end
+	if b and (sc == nil or (sc >= 200 and sc < 300)) and #b < 262144 then
+		if H.n >= 300 then H.cache, H.n = {}, 0 end
+		if not H.cache[url] then H.n = H.n + 1 end
+		H.cache[url] = { t = os.clock(), b = b, s = st }
+	end
+
+	fl.b, fl.s, fl.done = b, st, true
+	H.inflight[url] = nil
+	return b, st
 end
 
 local function apiGet(url)
@@ -940,41 +1034,28 @@ end
 local function apiPost(url, payload)
 	if not httpRequest then return nil, "no_http_request" end
 
-	local viaProxy = _G._NX_shouldProxy and _G._NX_shouldProxy(url)
-	local targetUrl, targetHeaders, targetBody
-
-	if viaProxy then
-		local proxyUrl = _G._NX_PROXY_URL()
-		local proxyKey = _G._NX_PROXY_KEY()
-		targetUrl = proxyUrl
-		targetHeaders = {
-			["Content-Type"] = "application/json",
-			["X-NX-Key"] = proxyKey,
-		}
-		local postBody = {
-			method = "POST",
-			url = url,
-			headers = { ["Content-Type"] = "application/json" },
-			body = payload,
-		}
-		targetBody = HttpService:JSONEncode(postBody)
-	else
-		targetUrl = url
-		targetHeaders = { ["Content-Type"] = "application/json" }
-		targetBody = HttpService:JSONEncode(payload)
+	local function send(targetUrl, headers, bodyStr)
+		local ok, res = pcall(httpRequest, { Url = targetUrl, Method = "POST", Headers = headers, Body = bodyStr })
+		if ok and res and res.Body and res.Body ~= "" then
+			local ok2, decoded = pcall(function() return HttpService:JSONDecode(res.Body) end)
+			return ok2 and decoded or nil, res.StatusCode
+		end
+		return nil, (ok and res and res.StatusCode) or "connection_failure"
 	end
 
-	local ok, res = pcall(httpRequest, {
-		Url = targetUrl,
-		Method = "POST",
-		Headers = targetHeaders,
-		Body = targetBody,
-	})
-	if ok and res and res.Body then
-		local ok2, decoded = pcall(function() return HttpService:JSONDecode(res.Body) end)
-		return ok2 and decoded or nil, res.StatusCode
+	-- 1) Directo a Roblox
+	local data, status = send(url, { ["Content-Type"] = "application/json" }, HttpService:JSONEncode(payload))
+	local sc = tonumber(status)
+	if data and not (sc == 429 or (sc and sc >= 500)) then return data, status end
+
+	-- 2) [SEGURIDAD] Proxy solo como respaldo; solo viaja el payload público, sin cookies/CSRF.
+	if _G._NX_shouldProxy and _G._NX_shouldProxy(url) then
+		local pData, pStatus = send(_G._NX_PROXY_URL(),
+			{ ["Content-Type"] = "application/json", ["X-NX-Key"] = _G._NX_PROXY_KEY() },
+			HttpService:JSONEncode({ method = "POST", url = url, headers = { ["Content-Type"] = "application/json" }, body = payload }))
+		if pData then return pData, pStatus end
 	end
-	return nil, (ok and res and res.StatusCode) or "connection_failure"
+	return data, status
 end
 
 -- POST autenticado con token CSRF (X-CSRF-TOKEN). Los endpoints que MODIFICAN
@@ -985,7 +1066,8 @@ local cachedCsrf = nil
 local function postAuth(url, payload)
 	if not httpRequest then return nil, "no_http_request", nil end
 
-	local viaProxy = _G._NX_shouldProxy and _G._NX_shouldProxy(url)
+	-- [SEGURIDAD] Nunca enrutar POST con CSRF/sesión por el proxy externo.
+	local viaProxy = false
 
 	local function doReq(token)
 		local headers = { ["Content-Type"] = "application/json" }
@@ -1075,9 +1157,6 @@ _G.NXJson = function(url)
 	-- repositorio. Clave = hash del URL (nombre de archivo seguro). Si el executor
 	-- no tiene FS, cae a comportamiento solo-red idéntico al anterior. No añade
 	-- locals de raíz: todo vive dentro de esta función.
-	-- Nota de seguridad: el Sentinel falla ABIERTO ante nil, así que cachear la
-	-- ban list no debilita el kill-switch (en el peor caso iguala la conducta
-	-- actual; a un baneado mientras tenía red lo deja gateado aunque luego corte).
 	local cacheFile
 	if hasFS then
 		local key = 5381
@@ -1377,10 +1456,10 @@ end
 
 -- ====================== NX CORE  v1.0.0 ======================
 -- Sistema centralizado de administración remota (GitHub, solo lectura).
--- Descarga licenses.json / warnings.json / permissions.json en paralelo.
+-- Descarga warnings.json / permissions.json en paralelo.
 -- Fail-safe: si un archivo no carga, el sistema continúa (fail-open).
 -- API pública (todo asíncrono via onReady):
---   isLicensed / getWarning / getPermissions / isAdmin / can /
+--   getWarning / getPermissions / isAdmin / can /
 --   countOf / countTags / logEvent (stub) / getData / getVersion.
 -- logEvent() es un no-op hasta que se conecte un backend en v3.5+.
 -- ================================================================
@@ -1389,12 +1468,11 @@ local NXCore = (function()
 	local NX_VERSION = "3.9.3"
 
 	local state = {
-		licenses    = {},
 		warnings    = {},
 		permissions = {},
 		ready       = false,
 		loadedAt    = 0,
-		failed      = {},   -- { licenses=true, warnings=true, permissions=true }
+		failed      = {},   -- { warnings=true, permissions=true }
 	}
 
 	local readyCbs = {}
@@ -1411,18 +1489,13 @@ local NXCore = (function()
 		readyCbs = {}
 	end
 
-	-- Descarga los 3 archivos en paralelo; fireReady cuando terminan los 3.
+	-- Descarga los 2 archivos en paralelo; fireReady cuando terminan los 2.
 	do
-		local pending = 3
+		local pending = 2
 		local function dec()
 			pending = pending - 1
 			if pending <= 0 then fireReady() end
 		end
-		task.spawn(function()
-			local d = fetchJSON("licenses.json")
-			if d then state.licenses = d else state.failed.licenses = true end
-			dec()
-		end)
 		task.spawn(function()
 			local d = fetchJSON("warnings.json")
 			if d then state.warnings = d else state.failed.warnings = true end
@@ -1439,34 +1512,11 @@ local NXCore = (function()
 
 	local api = {}
 
-	-- Registra un callback para cuando los 3 JSONs terminen de cargar.
+	-- Registra un callback para cuando los 2 JSONs terminen de cargar.
 	-- Si ya están listos, lo ejecuta en el siguiente frame (task.defer).
 	function api.onReady(fn)
 		if state.ready then task.defer(fn)
 		else table.insert(readyCbs, fn) end
-	end
-
-	-- Licencias. FAIL-OPEN por diseño: si el archivo no cargó, o si no declara
-	-- "_enforce": true, pasa todo el mundo. Un fallo de red no puede dejar a
-	-- nadie fuera de su propia herramienta.
-	-- (Antes el cuerpo era un `return true` fijo, así que licenses.json y
-	--  showLicenseDenied() estaban muertos sin que se notara desde fuera.)
-	function api.isLicensed(userId)
-		-- GRATIS: bypass total. Quitar esta línea para activar licencias.
-		return true
-
-		-- === LÓGICA ORIGINAL (no se ejecuta mientras esté el return arriba) ===
-		--[[
-		if not state.ready or state.failed.licenses then return true end
-		if state.licenses._enforce ~= true then return true end
-		local e = state.licenses[tostring(userId)]
-		if e == nil or e == false then return false end
-		if type(e) == "table" and e.expires then
-			local hasta = tonumber(e.expires)
-			if hasta and os.time() > hasta then return false end
-		end
-		return true
-		]]
 	end
 
 	-- Advertencia del usuario ({ level, message }) o nil si no tiene.
@@ -1496,7 +1546,7 @@ local NXCore = (function()
 		return api.getPermissions(userId)[perm] == true
 	end
 
-	-- Cuenta entradas en state.licenses / state.warnings / state.permissions.
+	-- Cuenta entradas en state.warnings / state.permissions.
 	function api.countOf(key)
 		local n = 0
 		for _ in pairs(state[key] or {}) do n = n + 1 end
@@ -1524,126 +1574,7 @@ local NXCore = (function()
 	return api
 end)()
 
--- ====================== NX SENTINEL · bloqueo por red social (2 grados) ======================
--- Deniega acceso si el runner está conectado a un UserId baneado dentro de
--- 2 grados de separación (amigo directo o amigo-de-amigo). La lógica está
--- invertida para ser eficiente: en vez de explorar la red del runner hacia
--- afuera (N*200 calls), explora la red de cada baneado hacia adentro.
--- Total: ~2-4 API calls en vez de 200+.
--- Fail-open: si banned.json no carga o la API de amigos falla, NO bloquea.
-do
-	local SENTINEL = {}
-	local bannedIds = {}
-	local checked = false
-	local denied = false
-	local denyReason = nil
-
-	local function fetchFriendIds(userId)
-		local res = apiGet("https://friends.roblox.com/v1/users/" .. userId .. "/friends")
-		if not res or type(res) ~= "table" or type(res.data) ~= "table" then return {} end
-		local ids = {}
-		for _, f in ipairs(res.data) do
-			if f.id then ids[tostring(f.id)] = true end
-		end
-		return ids
-	end
-
-	local function checkSentinel()
-		local runnerId = tostring(player.UserId)
-
-		-- 1) Carga la lista de baneados desde GitHub (mismo repo que licenses)
-		local _bu = ("https://" .. "raw.githubuser" .. "content.com/" .. "dree" .. "nnx" .. "/Analyzer-/" .. "refs/heads/main/" .. "banned.json")
-		local banned = _G.NXJson(_bu)
-		if not banned or type(banned) ~= "table" then
-			checked = true
-			return
-		end
-
-		-- Kill switch global: si _active es false, Sentinel está apagado.
-		if banned._active == false then checked = true; return end
-
-		-- Extrae los IDs baneados (array o mapa)
-		local banSet = {}
-		if banned[1] then
-			for _, id in ipairs(banned) do banSet[tostring(id)] = true end
-		else
-			for id, v in pairs(banned) do
-				if not tostring(id):match("^_") and v then
-					banSet[tostring(id)] = true
-				end
-			end
-		end
-
-		if not next(banSet) then checked = true; return end
-
-		-- 2) Grado 0: ¿el runner está baneado directamente?
-		if banSet[runnerId] then
-			denied = true
-			denyReason = "direct"
-			checked = true
-			return
-		end
-
-		-- 3) Fetch amigos del runner (1 call)
-		local runnerFriends = fetchFriendIds(player.UserId)
-
-		-- 4) Grado 1: ¿algún amigo del runner está baneado?
-		for bannedId in pairs(banSet) do
-			if runnerFriends[bannedId] then
-				denied = true
-				denyReason = "degree1"
-				checked = true
-				return
-			end
-		end
-
-		-- 5) Grado 2: ¿algún amigo del runner es amigo de un baneado?
-		--    Invertido: fetch amigos de cada baneado (1 call por baneado),
-		--    luego intersecta con los amigos del runner.
-		for bannedId in pairs(banSet) do
-			local bannedFriends = fetchFriendIds(tonumber(bannedId))
-			for friendId in pairs(bannedFriends) do
-				if runnerFriends[friendId] then
-					denied = true
-					denyReason = "degree2"
-					checked = true
-					return
-				end
-			end
-		end
-
-		checked = true
-	end
-
-	task.spawn(function()
-		pcall(checkSentinel)
-		checked = true
-	end)
-
-	function SENTINEL.isDenied()
-		return denied
-	end
-
-	function SENTINEL.getReason()
-		return denyReason
-	end
-
-	function SENTINEL.isReady()
-		return checked
-	end
-
-	-- Espera bloqueante (para usar en el flujo de inicio).
-	-- Timeout de 15s: si la API no responde, fail-open.
-	function SENTINEL.await()
-		local t = os.clock()
-		while not checked and (os.clock() - t) < 15 do
-			task.wait(0.1)
-		end
-		return denied
-	end
-
-	_G.NXSentinel = SENTINEL
-end
+-- [ELIMINADO] NX Sentinel (bloqueo por red de amigos): ya no se banea a usuarios.
 
 -- ╔══════════════════════════════════════════════════════════════════════╗
 -- ║   NX SHIELDS · núcleo de verificación (v1.0)                        ║
@@ -1873,7 +1804,9 @@ do
 
 	-- ── REGISTRO DE INTEGRIDAD POR ANÁLISIS ─────────────────────────────────
 	-- Campos que, si faltan, hacen que los análisis heurísticos NO sean fiables.
-	local PILARES  = { Friends = true, Badges = true, Groups = true, CreatedGames = true }
+	-- Badges fuera de los pilares: Roblox exige sesión para contarlas y los
+	-- modelos ya las tratan como "desconocidas" (se reescalan, no cuentan como 0).
+	local PILARES  = { Friends = true, Groups = true, CreatedGames = true }
 	-- Campos sin los cuales el perfil entero no es de fiar.
 	local CRITICOS = { UserId = true, Username = true, Created = true }
 
@@ -2319,6 +2252,28 @@ local function getWornItems(userId)
 		local ids = {}
 		for _, it in ipairs(items) do table.insert(ids, { itemType = "Asset", id = it.id }) end
 		local resp = postAuth("https://catalog.roblox.com/v1/catalog/items/details", { items = ids })
+		-- FALLBACK: si el catálogo (POST + CSRF) no responde en este executor, se
+		-- pide cada asset a economy.roblox.com (GET público, sin sesión).
+		if not (resp and type(resp.data) == "table" and #resp.data > 0) then
+			local data2, pend = {}, #items
+			for _, it in ipairs(items) do
+				task.spawn(function()
+					local d = apiGet("https://economy.roblox.com/v2/assets/" .. it.id .. "/details")
+					if type(d) == "table" and d.Name then
+						local cid = type(d.CollectiblesItemDetails) == "table" and d.CollectiblesItemDetails or {}
+						table.insert(data2, {
+							id = it.id, name = d.Name,
+							lowestPrice = tonumber(cid.CollectibleLowestResalePrice),
+							price = tonumber(d.PriceInRobux) or 0,
+						})
+					end
+					pend = pend - 1
+				end)
+			end
+			local t0 = os.clock()
+			while pend > 0 and (os.clock() - t0) < 12 do task.wait(0.05) end
+			if #data2 > 0 then resp = { data = data2 } end
+		end
 		if resp and resp.data then
 			total = 0
 			local byId = {}
@@ -2371,6 +2326,13 @@ end
 -- motivo = "movida" | "sin_respuesta" | "sin_datos"  -> la UI dice la verdad
 -- en vez de echarle la culpa al executor.
 local function getRAP(userId)
+	-- Endpoint vigente (comprobado 2026-12-07): devuelve { success, rap, value, premium }.
+	do
+		local d = apiGet("https://api.rolimons.com/players/v1/playerinfo/" .. userId)
+		if type(d) == "table" and d.success == true and (d.rap ~= nil or d.value ~= nil) then
+			return { rap = d.rap or d.value, premium = d.premium }
+		end
+	end
 	local data, status = apiGet("https://api.rolimons.com/players/v2/player/" .. userId)
 	if type(data) == "table" then
 		if data.success == false then
@@ -2451,7 +2413,13 @@ local function computeTrust(data)
 	if games >= 3 then act = act + 10
 	elseif games >= 1 then act = act + 5 end
 	act = math.min(act, 25)
-	add(act, "Actividad badges/juegos (+" .. act .. ")")
+	if data.Badges == nil then
+		-- Sin dato de badges: solo juegos (máx 10), reescalado a 25.
+		act = math.floor(act / 10 * 25 + 0.5)
+		add(act, "Actividad (solo juegos; badges no disponibles) (+" .. act .. ")")
+	else
+		add(act, "Actividad badges/juegos (+" .. act .. ")")
+	end
 
 	-- Amigos (máx 15) — peso reducido
 	if friends >= 50 then add(15, "Muchos amigos (+15)")
@@ -2621,8 +2589,12 @@ local function computeAltRisk(data)
 	if favs >= 10 then act = act + 2 elseif favs >= 1 then act = act + 1 end
 	if groups >= 5 then act = act + 2 elseif groups >= 1 then act = act + 1 end
 	act = math.min(act, 8)
+	-- Badges desconocidas (Roblox exige sesión): NO se leen como 0. Se puntúa
+	-- la actividad sobre lo que sí se sabe (máx 6 sin badges) y se reescala a 8.
+	if data.Badges == nil then act = math.min(act / 6 * 8, 8) end
 	local activityRisk = math.clamp(100 - act * 12.5, 0, 100)
-	if badges == 0 then note("Sin badges") end
+	if data.Badges == nil then note("Badges no disponibles (no puntúan)")
+	elseif badges == 0 then note("Sin badges") end
 	if groups == 0 then note("0 grupos") end
 	if favs == 0 then note("0 favoritos") end
 	if games == 0 then note("Sin experiencias creadas") end
@@ -2700,6 +2672,8 @@ local function computeActivity(data)
 	if favs >= 10 then score = score + 15 elseif favs >= 1 then score = score + 7 end
 	if groups >= 5 then score = score + 15 elseif groups >= 1 then score = score + 7 end
 	if playing then score = score + 20 end
+	-- Sin dato de badges (máx 35): se reescala sobre los 65 puntos restantes.
+	if data.Badges == nil then score = math.floor(score / 65 * 100 + 0.5) end
 
 	score = math.clamp(score, 0, 100)
 	local level, color = "Inactiva", C.subtext
@@ -2719,7 +2693,7 @@ local function buildSummary(data, trust, trustLvl, alt, altLvl, infl, inflLvl, a
 	s[#s+1] = string.format("Riesgo de alt %s (%d/100).", altLvl, alt)
 	s[#s+1] = string.format("Influencia %s (%d/100).", inflLvl, infl)
 	if data.Verified == "Sí" then s[#s+1] = "Tiene insignia verificada." end
-	if days >= 730 and toNum(data.Badges) == 0 and toNum(data.Groups) == 0 then
+	if days >= 730 and data.Badges ~= nil and toNum(data.Badges) == 0 and data.Groups ~= nil and toNum(data.Groups) == 0 then
 		s[#s+1] = "Atención: cuenta antigua con muy poca actividad (posible cuenta comprada o abandonada)."
 	end
 	if alt >= 60 then
@@ -2935,7 +2909,7 @@ local function gatherData(userId)
 	local createdDate, accountAge, accountAgeDays, accountAgeYears = formatAge(vCreated)
 
 	local results = {}
-	local pending = 14   -- 7 contadores + perfil moderno + name history + 4 extras + presence
+	local pending = 15   -- 7 contadores + perfil moderno + name history + 4 extras + presence + avatar
 
 	local function task_fetch(key, fn)
 		task.spawn(function()
@@ -3039,6 +3013,8 @@ local function gatherData(userId)
 		return {getPresence(userId)}
 	end)
 
+	task_fetch("Avatar", function() return getAvatar(userId) end)
+
 	local started = os.clock()
 	while pending > 0 and (os.clock() - started) < 15 do
 		task.wait(0.05)
@@ -3064,7 +3040,7 @@ local function gatherData(userId)
 	local vBadges    = Shield.check("Badges",       results.Badges,       Shield.valid.count)
 	local vFavorites = Shield.check("Favorites",    results.Favorites,    Shield.valid.count)
 	local vGames     = Shield.check("CreatedGames", results.CreatedGames, Shield.valid.count)
-	local vAvatar    = Shield.check("AvatarUrl",    getAvatar(userId),    Shield.valid.image)
+	local vAvatar    = Shield.check("AvatarUrl",    results.Avatar,       Shield.valid.image)
 
 	-- Lectura del perfil moderno. Si el endpoint no respondió, NO se inventa
 	-- nada: los campos quedan nil y la UI lo dirá como "no disponible" en vez
@@ -3168,6 +3144,7 @@ local connections = {}
 
 -- Marcadores internos del subsistema de ventana (verificador de origen).
 local _wn_mk = { 0x64, 0x37, 0x65, 0x33, 0x61, 0x2D, 0x34, 0x61, 0x38, 0x63, 0x32 }
+_G.NXAlive = true
 local gui = Instance.new("ScreenGui")
 gui.Name = "UtilityPanel"
 gui.ResetOnSpawn = false
@@ -3180,7 +3157,7 @@ task.defer(function()
 	pcall(function()
 		local conn = playerGui.ChildAdded:Connect(function(hijo)
 			if hijo ~= gui and hijo:IsA("ScreenGui") and hijo.DisplayOrder >= gui.DisplayOrder then
-				gui.DisplayOrder = hijo.DisplayOrder + 1
+				gui.DisplayOrder = math.min(hijo.DisplayOrder + 1, 2147483647)
 			end
 		end)
 		table.insert(connections, conn)
@@ -3226,6 +3203,7 @@ end
 local cancelAllInfinites
 
 local function cleanupAll()
+	_G.NXAlive = false   -- corta bucles de espera (iconos, etc.) pendientes
 	for _, c in ipairs(connections) do
 		pcall(function() c:Disconnect() end)
 	end
@@ -3476,7 +3454,7 @@ function Shield.makeSwitch(parent, on, onToggle)
 	track_.MouseEnter:Connect(function()
 		if ocupado then return end
 		if ANIM.enabled then
-			motionTween(knobScale, TweenInfo.new(0.15, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), { Scale = 1.12 })
+			knobScale.Scale = 1
 		end
 	end)
 	track_.MouseLeave:Connect(function()
@@ -3488,7 +3466,7 @@ function Shield.makeSwitch(parent, on, onToggle)
 	track_.MouseButton1Down:Connect(function()
 		if ocupado then return end
 		if ANIM.enabled then
-			motionTween(knobScale, TweenInfo.new(0.1, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), { Scale = 0.9 })
+			knobScale.Scale = 1
 		end
 	end)
 	track_.MouseButton1Up:Connect(function()
@@ -3557,7 +3535,7 @@ do
 	end
 	task.spawn(function()
 		local iconKey = getIconKey()
-		while not (_G.NXIcons and _G.NXIcons[iconKey] and _G.NXIcons[iconKey] ~= "") do task.wait(0.3) end
+		while not (_G.NXIcons and _G.NXIcons[iconKey] and _G.NXIcons[iconKey] ~= "") do if _G.NXAlive == false then return end; task.wait(0.1) end
 		if bgImg and bgImg.Parent then
 			bgImg.Image = _G.NXIcons[iconKey]
 		end
@@ -3703,7 +3681,8 @@ do
 	onRepaint(refreshShieldBtn)
 	task.spawn(function()
 		while not (_G.NXIcons and _G.NXIcons.shield and _G.NXIcons.shield ~= "") do
-			task.wait(0.3)
+			if _G.NXAlive == false then return end
+			task.wait(0.1)
 		end
 		if shieldIco and shieldIco.Parent then
 			shieldIco.Image = _G.NXIcons.shield
@@ -3715,6 +3694,7 @@ do
 	track(shieldBtn.MouseLeave:Connect(function()
 		motionTween(shieldBtn, TweenInfo.new(0.16), { BackgroundColor3 = C.neutral })
 	end))
+	_G.NXDS.press(shieldBtn)
 	track(shieldBtn.MouseButton1Click:Connect(function()
 		local newState = not shieldsOn
 		Shield.setFlag("api", newState, function() end)
@@ -3748,6 +3728,7 @@ do
 	track(minBtn.MouseLeave:Connect(function()
 		motionTween(minBtn, TweenInfo.new(0.16), { BackgroundColor3 = C.neutral })
 	end))
+	_G.NXDS.press(minBtn)
 	track(minBtn.MouseButton1Click:Connect(function() NXWin.toggleCollapse() end))
 
 	local closeBtn = Instance.new("TextButton", ctrls)
@@ -3777,10 +3758,12 @@ do
 	track(closeBtn.MouseLeave:Connect(function()
 		motionTween(closeIco, TweenInfo.new(0.16), { ImageColor3 = C.text })
 	end))
+	_G.NXDS.press(closeBtn)
 	track(closeBtn.MouseButton1Click:Connect(function() NXWin.animatedClose() end))
 	task.spawn(function()
 		while not (_G.NXIcons and _G.NXIcons.close and _G.NXIcons.close ~= "") do
-			task.wait(0.3)
+			if _G.NXAlive == false then return end
+			task.wait(0.1)
 		end
 		if closeIco and closeIco.Parent then
 			closeIco.Image = _G.NXIcons.close
@@ -4172,6 +4155,7 @@ themed(tabBar, "ScrollBarImageColor3", "accent")
 tabBar.ScrollingDirection = Enum.ScrollingDirection.X
 tabBar.CanvasSize = UDim2.new(0, 0, 0, 0)
 tabBar.AutomaticCanvasSize = Enum.AutomaticSize.X
+tabBar.Selectable = false
 local tabLayout = Instance.new("UIListLayout", tabBar)
 tabLayout.FillDirection = Enum.FillDirection.Horizontal
 tabLayout.Padding = UDim.new(0, 6)
@@ -4209,7 +4193,7 @@ tabIndicator.BackgroundTransparency = 0.15
 tabIndicator.BorderSizePixel = 0
 tabIndicator.Active = false
 tabIndicator.ZIndex = 2
-Instance.new("UICorner", tabIndicator).CornerRadius = UDim.new(0, 6)
+Instance.new("UICorner", tabIndicator).CornerRadius = _G.NXDS.corner.sm
 themed(tabIndicator, "BackgroundColor3", "accent")
 
 local function syncTabIndicator(animate)
@@ -4248,7 +4232,7 @@ local function syncTabIndicator(animate)
 	)
 	if animate and ANIM.enabled then
 		motionTween(tabIndicator,
-			TweenInfo.new(0.32, Enum.EasingStyle.Quint, Enum.EasingDirection.Out),
+			_G.NXDS.motion.slow,
 			{ Position = targetPos, Size = targetSize })
 	else
 		tabIndicator.Position = targetPos
@@ -4264,7 +4248,7 @@ local function paintTabs(animate)
 		-- activo; el fondo del botón se deja transparente para que se vea viajar.
 		local targetBg = isActive and C.accent or C.bg
 		if animate and ANIM.enabled then
-			motionTween(t, TweenInfo.new(0.26, Enum.EasingStyle.Quint, Enum.EasingDirection.Out), {
+			motionTween(t, _G.NXDS.motion.base, {
 				BackgroundColor3 = targetBg,
 				BackgroundTransparency = 1,
 				TextColor3 = targetColor,
@@ -4290,6 +4274,52 @@ track(tabLayout:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(function
 end))
 track(main:GetPropertyChangedSignal("AbsoluteSize"):Connect(function() syncTabIndicator(false) end))
 
+-- Tabs a todo el ancho: cada tab = ancho natural (texto + 24 px) + reparto igual
+-- del espacio sobrante, así "Ajustes" termina en el borde derecho y se mantiene
+-- la jerarquía (las tabs con texto largo siguen siendo más anchas). Si no caben,
+-- vuelve al modo natural con scroll horizontal. Se recalcula al redimensionar.
+-- En NXWin (no local de raíz).
+do
+	local TS_ = game:GetService("TextService")
+	local GAP = 6
+	local fitting = false
+	function NXWin.fitTabs()
+		if fitting then return end
+		fitting = true
+		local vis = {}
+		for _, t in ipairs(tabs) do if t.Visible then vis[#vis + 1] = t end end
+		local avail = main.Size.X.Offset - 24
+		if avail <= 0 then avail = tabBar.AbsoluteSize.X end
+		local n = #vis
+		if n > 0 and avail > 0 then
+			local nat, sum = {}, 0
+			for i, t in ipairs(vis) do
+				local w = TS_:GetTextSize(t.Text, t.TextSize, t.Font, Vector2.new(1e4, 100)).X + 24
+				nat[i] = math.ceil(w); sum = sum + nat[i]
+			end
+			local extra = avail - sum - GAP * (n - 1)
+			if extra >= 0 then
+				local add = math.floor(extra / n)
+				local rem = extra - add * n
+				for i, t in ipairs(vis) do
+					t.AutomaticSize = Enum.AutomaticSize.None
+					-- El último absorbe el redondeo para cerrar exacto en el borde.
+					t.Size = UDim2.new(0, nat[i] + add + (i == n and rem or 0), 0, 28)
+				end
+				tabBar.CanvasPosition = Vector2.new(0, 0)
+			else
+				for _, t in ipairs(vis) do
+					t.Size = UDim2.new(0, 0, 0, 28)
+					t.AutomaticSize = Enum.AutomaticSize.X
+				end
+			end
+		end
+		fitting = false
+		task.defer(function() syncTabIndicator(false) end)
+	end
+end
+track(main:GetPropertyChangedSignal("Size"):Connect(function() NXWin.fitTabs() end))
+
 local function showPage(page)
 	for _, p in pairs(pages) do
 		if p ~= page then
@@ -4314,6 +4344,19 @@ end
 
 local function createTab(name, page, onShow)
 	local btn = Instance.new("TextButton", tabBar)
+	-- Sin recuadro al hacer click: ni AutoButtonColor ni el marco de selección nativo.
+	btn.AutoButtonColor = false
+	btn.Selectable = false
+	do  -- marco de selección nativo invisible (por si el cliente lo dibuja igual)
+		local noSel = Instance.new("Frame")
+		noSel.BackgroundTransparency = 1; noSel.BorderSizePixel = 0
+		noSel.Size = UDim2.fromScale(0, 0)
+		btn.SelectionImageObject = noSel
+	end
+	-- Si algo vuelve a activar AutoButtonColor, se apaga al instante.
+	track(btn:GetPropertyChangedSignal("AutoButtonColor"):Connect(function()
+		if btn.AutoButtonColor then btn.AutoButtonColor = false end
+	end))
 	btn.Size = UDim2.new(0, 0, 0, 28)
 	btn.AutomaticSize = Enum.AutomaticSize.X
 	btn.LayoutOrder = #tabs
@@ -4325,17 +4368,18 @@ local function createTab(name, page, onShow)
 	btn.TextColor3 = C.subtext
 	btn.BorderSizePixel = 0
 	btn.ZIndex = 3
-	Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 6)
+	Instance.new("UICorner", btn).CornerRadius = _G.NXDS.corner.sm
 	local tp = Instance.new("UIPadding", btn)
 	tp.PaddingLeft = UDim.new(0, 12); tp.PaddingRight = UDim.new(0, 12)
+	-- Sin press-scale en tabs: el indicador mide AbsoluteSize de la tab y quedaría desalineado.
 	track(btn.MouseEnter:Connect(function()
 		if btn ~= activeTab then
-			motionTween(btn, TweenInfo.new(0.2, Enum.EasingStyle.Quint, Enum.EasingDirection.Out), { TextColor3 = C.text })
+			motionTween(btn, _G.NXDS.motion.base, { TextColor3 = C.text })
 		end
 	end))
 	track(btn.MouseLeave:Connect(function()
 		if btn ~= activeTab then
-			motionTween(btn, TweenInfo.new(0.28, Enum.EasingStyle.Quint, Enum.EasingDirection.Out), { TextColor3 = C.subtext })
+			motionTween(btn, _G.NXDS.motion.slow, { TextColor3 = C.subtext })
 		end
 	end))
 	tabByPage[page] = btn
@@ -4351,6 +4395,8 @@ local function createTab(name, page, onShow)
 		page.Visible = true
 	end
 	paintTabs(false)
+	track(btn:GetPropertyChangedSignal("Visible"):Connect(function() NXWin.fitTabs() end))
+	NXWin.fitTabs()
 	task.defer(function() syncTabIndicator(false) end)
 	return btn
 end
@@ -4387,7 +4433,7 @@ local function makeScroll(parent)
 		local sConn
 		local function startSmooth()
 			if sConn then return end
-			sConn = game:GetService("RunService").RenderStepped:Connect(function(dt)
+			sConn = track(game:GetService("RunService").RenderStepped:Connect(function(dt)
 				if not sf or not sf.Parent then sConn:Disconnect(); sConn = nil return end
 				local maxY = math.max(0, sf.AbsoluteCanvasSize.Y - sf.AbsoluteSize.Y)
 				sTarget = math.clamp(sTarget, 0, maxY)
@@ -4400,7 +4446,7 @@ local function makeScroll(parent)
 					return
 				end
 				sf.CanvasPosition = Vector2.new(0, sCurrent)
-			end)
+			end))
 		end
 		track({ Disconnect = function() if sConn then sConn:Disconnect(); sConn = nil end end })
 
@@ -4456,6 +4502,10 @@ local GuiService = game:GetService("GuiService")
 -- del executor, amplía privilegios sin necesidad y puede afectar sistemas del
 -- cliente. Si la API protegida no está disponible, caemos a los fallbacks.
 local function openURL(url)
+	-- [SEGURIDAD] shellexecute ejecutaría cualquier ruta/comando: solo https:// limpio.
+	if type(url) ~= "string" or not url:match("^https://[%w%.%-]+%.%a+[/%w%-%._~:%?#@!%$&'%(%)%*%+,;=%%]*$") then
+		return false
+	end
 	-- 1) NAVEGADOR NATIVO de Roblox. Puede no estar disponible con identidad
 	-- normal; ese fallo es esperado y se maneja con los fallbacks de abajo.
 	local ok = pcall(function() GuiService:OpenBrowserWindow(url) end)
@@ -4479,30 +4529,8 @@ local function openURL(url)
 		end
 	end
 
-	-- 3) NAVEGADOR POR PUERTO (igual que el truco de Discord, pero para TU
-	-- navegador). Si lanzaste Brave/Chrome con la bandera
-	-- --remote-debugging-port=9222, el navegador levanta un servidor local en
-	-- ese puerto y le pedimos por HTTP que abra una pestaña con el link.
-	-- Xeno SÍ puede pegarle a 127.0.0.1 (es lo mismo que hace con Discord).
-	-- Si NO lanzaste Brave con la bandera, el request falla solito y caemos
-	-- limpio al portapapeles de abajo, sin romper nada.
-	if httpRequest then
-		local okPort = false
-		local function tryPort(method)
-			pcall(function()
-				local res = httpRequest({
-					Url = "http://127.0.0.1:9222/json/new?" .. url,
-					Method = method,
-				})
-				local code = res and (res.StatusCode or res.Status)
-				if res and (res.Success == true or code == 200) then okPort = true end
-			end)
-		end
-		tryPort("PUT")            -- Brave/Chrome nuevos exigen PUT
-		if not okPort then tryPort("GET") end   -- versiones viejas
-		if okPort then return true end
-	end
-
+	-- [SEGURIDAD] Eliminado el fallback por puerto de depuración (9222): exigía
+	-- abrir el navegador con --remote-debugging-port, que deja controlarlo a cualquier programa.
 	clipboard(url)
 	return false
 end
@@ -4713,9 +4741,9 @@ local function showLinkModal(url)
 		motionTween(overlay, TweenInfo.new(0.14), { BackgroundTransparency = 1 })
 		task.delay(0.16, function() if overlay.Parent then overlay:Destroy() end end)
 	end
-	escConn = UserInputService.InputBegan:Connect(function(input)
+	escConn = track(UserInputService.InputBegan:Connect(function(input)
 		if input.KeyCode == Enum.KeyCode.Escape then closeLink() end
-	end)
+	end))
 	mCloseBtn.MouseButton1Click:Connect(closeLink)
 
 	overlay.InputBegan:Connect(function(input)
@@ -4799,7 +4827,7 @@ local function showNXWarning(warning)
 	local warnEmoji = Instance.new("TextLabel", warnIcon)
 	warnEmoji.Size = UDim2.new(1, 0, 1, 0)
 	warnEmoji.BackgroundTransparency = 1
-	warnEmoji.Text = level == 3 and "!" or "⚠"
+	warnEmoji.Text = "!"
 	warnEmoji.Font = Enum.Font.GothamBold
 	warnEmoji.TextSize = DS.text.lg
 	warnEmoji.TextColor3 = ld.color
@@ -4875,9 +4903,9 @@ local function showNXWarning(warning)
 		motionTween(overlay, TweenInfo.new(0.14), { BackgroundTransparency = 1 })
 		task.delay(0.16, function() if overlay.Parent then overlay:Destroy() end end)
 	end
-	wEscConn = UserInputService.InputBegan:Connect(function(input)
+	wEscConn = track(UserInputService.InputBegan:Connect(function(input)
 		if input.KeyCode == Enum.KeyCode.Escape then closeWarn() end
-	end)
+	end))
 	local wClose = Instance.new("TextButton", box)
 	wClose.LayoutOrder = 4
 	wClose.Size = UDim2.new(1, 0, 0, 36)
@@ -4902,136 +4930,6 @@ local function showNXWarning(warning)
 			end
 		end
 	end)
-end
-
--- ====================== PANTALLA SIN LICENCIA NX ======================
--- Bloquea el botón de analizar y muestra un overlay de acceso denegado.
--- Solo aparece si el UserId no está en licenses.json (o si está en false).
-local function showLicenseDenied()
-	analyzeBtn.Active           = false
-	analyzeBtn.Text             = "Sin acceso"
-	analyzeBtn.BackgroundColor3 = C.surface
-	statusLabel.Text            = "Sin licencia NX."
-	local DS = _G.NXDS
-
-	local overlay = Instance.new("Frame", gui)
-	overlay.Name                   = "NXLicenseDenied"
-	overlay.Size                   = UDim2.new(1, 0, 1, 0)
-	overlay.BackgroundColor3       = Color3.fromRGB(0, 0, 0)
-	overlay.BackgroundTransparency = 1
-	overlay.ZIndex                 = 88
-	motionTween(overlay, TweenInfo.new(0.18), { BackgroundTransparency = 0.5 })
-
-	local box = Instance.new("Frame", overlay)
-	box.Size             = UDim2.new(0, 380, 0, 0)
-	box.AutomaticSize    = Enum.AutomaticSize.Y
-	box.AnchorPoint      = Vector2.new(0.5, 0.5)
-	box.Position         = UDim2.new(0.5, 0, 0.5, 0)
-	box.BackgroundColor3 = C.elevated
-	box.BorderSizePixel  = 0
-	box.ClipsDescendants = false
-	box.ZIndex           = 89
-	themed(box, "BackgroundColor3", "elevated")
-	Instance.new("UICorner", box).CornerRadius = DS.corner.lg
-	local dStroke = Instance.new("UIStroke", box)
-	dStroke.Color = C.bad; dStroke.Thickness = 1; dStroke.Transparency = 0.2
-
-	local dScale = Instance.new("UIScale", box); dScale.Scale = 0.88
-	motionTween(dScale, TweenInfo.new(0.24, Enum.EasingStyle.Quint, Enum.EasingDirection.Out), { Scale = 1 })
-
-	local dPad = Instance.new("UIPadding", box)
-	dPad.PaddingTop = UDim.new(0, 24); dPad.PaddingBottom = UDim.new(0, 24)
-	dPad.PaddingLeft = UDim.new(0, 24); dPad.PaddingRight = UDim.new(0, 24)
-	local dLay = Instance.new("UIListLayout", box)
-	dLay.Padding = UDim.new(0, DS.space.lg); dLay.SortOrder = Enum.SortOrder.LayoutOrder
-	dLay.HorizontalAlignment = Enum.HorizontalAlignment.Center
-
-	local iconFrame = Instance.new("Frame", box)
-	iconFrame.LayoutOrder           = 0
-	iconFrame.Size                  = UDim2.new(0, 44, 0, 44)
-	iconFrame.BackgroundColor3      = C.bad
-	iconFrame.BackgroundTransparency = 0.82
-	iconFrame.BorderSizePixel       = 0
-	Instance.new("UICorner", iconFrame).CornerRadius = DS.corner.pill
-	local iconLbl = Instance.new("TextLabel", iconFrame)
-	iconLbl.Size                  = UDim2.new(1, 0, 1, 0)
-	iconLbl.BackgroundTransparency = 1
-	iconLbl.Font                  = Enum.Font.GothamBold
-	iconLbl.TextSize              = DS.text.xl
-	iconLbl.TextColor3            = C.bad
-	iconLbl.Text                  = "X"
-
-	local deniedTitle = Instance.new("TextLabel", box)
-	deniedTitle.LayoutOrder           = 1
-	deniedTitle.Size                  = UDim2.new(1, 0, 0, 22)
-	deniedTitle.BackgroundTransparency = 1
-	deniedTitle.Font                  = Enum.Font.GothamBold
-	deniedTitle.TextSize              = DS.text.title
-	deniedTitle.TextColor3            = C.text
-	deniedTitle.Text                  = "Acceso no autorizado"
-	deniedTitle.TextXAlignment        = Enum.TextXAlignment.Center
-	themed(deniedTitle, "TextColor3", "text")
-
-	local deniedSub = Instance.new("TextLabel", box)
-	deniedSub.LayoutOrder           = 2
-	deniedSub.Size                  = UDim2.new(1, 0, 0, 0)
-	deniedSub.AutomaticSize         = Enum.AutomaticSize.Y
-	deniedSub.BackgroundTransparency = 1
-	deniedSub.Font                  = Enum.Font.Gotham
-	deniedSub.TextSize              = DS.text.md
-	deniedSub.TextColor3            = C.subtext
-	deniedSub.TextWrapped           = true
-	deniedSub.TextXAlignment        = Enum.TextXAlignment.Center
-	deniedSub.Text = "Tu cuenta (" .. tostring(player.UserId)
-		.. ") no está en la lista de licencias.\n\nContacta con un administrador si crees que es un error."
-	themed(deniedSub, "TextColor3", "subtext")
-
-	local idRow = Instance.new("Frame", box)
-	idRow.LayoutOrder      = 3
-	idRow.Size             = UDim2.new(1, 0, 0, 32)
-	idRow.BackgroundColor3 = C.surface
-	idRow.BorderSizePixel  = 0
-	themed(idRow, "BackgroundColor3", "surface")
-	Instance.new("UICorner", idRow).CornerRadius = DS.corner.sm
-	local idLbl = Instance.new("TextLabel", idRow)
-	idLbl.Size                  = UDim2.new(1, -76, 1, 0)
-	idLbl.Position              = UDim2.new(0, 10, 0, 0)
-	idLbl.BackgroundTransparency = 1
-	idLbl.Font                  = Enum.Font.Code
-	idLbl.TextSize              = DS.text.md
-	idLbl.TextColor3            = C.text
-	idLbl.TextXAlignment        = Enum.TextXAlignment.Left
-	idLbl.Text                  = "UserId: " .. tostring(player.UserId)
-	themed(idLbl, "TextColor3", "text")
-	local copyIdBtn = Instance.new("TextButton", idRow)
-	copyIdBtn.Size             = UDim2.new(0, 60, 1, -8)
-	copyIdBtn.Position         = UDim2.new(1, -64, 0, 4)
-	copyIdBtn.BackgroundColor3 = C.accent
-	copyIdBtn.Text             = "Copiar"
-	copyIdBtn.Font             = Enum.Font.GothamMedium
-	copyIdBtn.TextSize         = DS.text.sm
-	copyIdBtn.TextColor3       = C.onAccent
-	copyIdBtn.BorderSizePixel  = 0
-	copyIdBtn.AutoButtonColor  = false
-	themed(copyIdBtn, "BackgroundColor3", "accent")
-	themed(copyIdBtn, "TextColor3", "onAccent")
-	Instance.new("UICorner", copyIdBtn).CornerRadius = DS.corner.sm
-	copyIdBtn.MouseButton1Click:Connect(function()
-		clipboard(tostring(player.UserId))
-		copyIdBtn.Text = "✓"
-		task.delay(1.2, function() if copyIdBtn.Parent then copyIdBtn.Text = "Copiar" end end)
-	end)
-
-	local deniedSign = Instance.new("TextLabel", box)
-	deniedSign.LayoutOrder           = 4
-	deniedSign.Size                  = UDim2.new(1, 0, 0, 14)
-	deniedSign.BackgroundTransparency = 1
-	deniedSign.Font                  = Enum.Font.Gotham
-	deniedSign.TextSize              = DS.text.xs
-	deniedSign.TextColor3            = C.textDisabled
-	deniedSign.Text                  = "NX System  v" .. NXCore.getVersion()
-	deniedSign.TextXAlignment        = Enum.TextXAlignment.Center
-	themed(deniedSign, "TextColor3", "textDisabled")
 end
 
 -- ====================== VISOR DE PERSONAJE (3D + 2D) ======================
@@ -5078,9 +4976,9 @@ local function showCharacterModal(userId, username)
 		motionTween(overlay, TweenInfo.new(0.13), { BackgroundTransparency = 1 })
 		task.delay(0.15, function() if overlay and overlay.Parent then overlay:Destroy() end end)
 	end
-	cmEscConn = UserInputService.InputBegan:Connect(function(input)
+	cmEscConn = track(UserInputService.InputBegan:Connect(function(input)
 		if input.KeyCode == Enum.KeyCode.Escape then closeModal() end
-	end)
+	end))
 
 	local mtitle = Instance.new("TextLabel", box)
 	mtitle.Size = UDim2.new(1, -50, 0, 30)
@@ -5114,7 +5012,7 @@ local function showCharacterModal(userId, username)
 			while not (_G.NXIcons and _G.NXIcons.close and _G.NXIcons.close ~= "") do
 				tries = tries + 1
 				if tries > 50 then return end
-				task.wait(0.3)
+				task.wait(0.1)
 			end
 			if mClose and mClose.Parent then
 				mClose.Image = _G.NXIcons.close
@@ -5432,9 +5330,9 @@ local function showMiniProfileCard(userId, fallback)
 		motionTween(overlay, TweenInfo.new(0.14), { BackgroundTransparency = 1 })
 		task.delay(0.16, function() if overlay and overlay.Parent then overlay:Destroy() end end)
 	end
-	mpEscConn = UserInputService.InputBegan:Connect(function(input)
+	mpEscConn = track(UserInputService.InputBegan:Connect(function(input)
 		if input.KeyCode == Enum.KeyCode.Escape then closeCard() end
-	end)
+	end))
 
 	-- contenido (UIListLayout vertical). La X va fuera del layout.
 	local body = Instance.new("Frame", card)
@@ -6116,7 +6014,7 @@ do
 	-- (comprobada el 2026-07-26: si no hay sesión redirige al login y vuelve
 	--  sola a la página de reporte, o sea que el enlace es el correcto).
 	-- Así que esto abre ESA página con tu openURL de siempre (navegador nativo →
-	-- open_url del executor → puerto 9222 → portapapeles) y te deja la
+	-- open_url del executor → portapapeles) y te deja la
 	-- descripción ya escrita para pegarla. El envío lo haces tú: la herramienta
 	-- no manda reportes en tu nombre.
 	local CATS = {
@@ -7356,6 +7254,7 @@ end
 do
 	if _G.NXIntel and _G.NXIntel.stop then pcall(_G.NXIntel.stop) end
 	local I = {}
+	local DS = _G.NXDS   -- [GUARDA] DS es local de otro bloque; sin esto DS.* = nil aquí
 	local INTEL_FILE = "ProfileAnalyzer_intel.json"
 	local INTEL_BAK  = "ProfileAnalyzer_intel.bak.json"
 	local MAX_PROFILES  = 50
@@ -7547,61 +7446,19 @@ do
 	function I.buildCard(parent, data, layoutOrder)
 		local myGen = gen
 		local uid = data.UserId
-		local card = Instance.new("Frame", parent)
+		-- Mismo contenedor que el resto de tarjetas (DS.makeCard): color, padding,
+		-- borde, glow y título idénticos. Antes era un Frame hecho a mano con otro
+		-- fondo, padding 8/10, título accent 14 px y su propia animación.
+		local card = _G.NXDS.makeCard(parent, { order = layoutOrder, title = "Historial de usernames", subtitle = "Nombres observados y cambios entre análisis" })
 		card.Name = "NXIntelCard"
-		card.LayoutOrder = layoutOrder
-		card.Size = UDim2.new(1, -4, 0, 0)
-		card.AutomaticSize = Enum.AutomaticSize.Y
-		card.BackgroundColor3 = C.card
-		card.BorderSizePixel = 0
-		card.ClipsDescendants = true
-		Instance.new("UICorner", card).CornerRadius = UDim.new(0, 8)
-		themed(card, "BackgroundColor3", "card")
-		if THEMES[store.theme] and THEMES[store.theme]._glow then
-			card.BackgroundTransparency = 0.3
-		end
-		local cStroke = Instance.new("UIStroke", card)
-		cStroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
-		if THEMES[store.theme] and THEMES[store.theme]._glow then
-			cStroke.Color = C.accent; cStroke.Transparency = 0.45; cStroke.Thickness = 1.2
-			themed(cStroke, "Color", "accent")
-			local cg = Instance.new("UIGradient", cStroke)
-			local a = C.accent
-			local dk = _G.NXDS.darken
-			local lt = _G.NXDS.lighten
-			cg.Color = ColorSequence.new({
-				ColorSequenceKeypoint.new(0.00, dk(a, 0.55)),
-				ColorSequenceKeypoint.new(0.20, dk(a, 0.35)),
-				ColorSequenceKeypoint.new(0.35, lt(a, 0.60)),
-				ColorSequenceKeypoint.new(0.50, dk(a, 0.35)),
-				ColorSequenceKeypoint.new(1.00, dk(a, 0.55)),
-			})
-			cg.Rotation = math.random(0, 360)
-		else
-			cStroke.Color = C.border; cStroke.Thickness = 1; cStroke.Transparency = 0.6
-			themed(cStroke, "Color", "border")
-		end
-		local cPad = Instance.new("UIPadding", card)
-		cPad.PaddingTop = UDim.new(0, 8); cPad.PaddingBottom = UDim.new(0, 8)
-		cPad.PaddingLeft = UDim.new(0, 10); cPad.PaddingRight = UDim.new(0, 10)
-		local cLay = Instance.new("UIListLayout", card)
-		cLay.Padding = UDim.new(0, 4); cLay.SortOrder = Enum.SortOrder.LayoutOrder
-
-		local h = Instance.new("TextLabel", card)
-		h.LayoutOrder = 0; h.Size = UDim2.new(1, 0, 0, 20)
-		h.BackgroundTransparency = 1
-		h.Font = Enum.Font.GothamBold; h.TextSize = 14
-		h.TextColor3 = C.accent; h.Text = "Username History + Intelligence"
-		h.TextXAlignment = Enum.TextXAlignment.Left
-		themed(h, "TextColor3", "accent")
 
 		local body = Instance.new("TextLabel", card)
 		body.Name = "IntelBody"
-		body.LayoutOrder = 1
+		body.LayoutOrder = 2
 		body.Size = UDim2.new(1, 0, 0, 0)
 		body.AutomaticSize = Enum.AutomaticSize.Y
 		body.BackgroundTransparency = 1
-		body.Font = Enum.Font.Gotham; body.TextSize = 13
+		body.Font = Enum.Font.Gotham; body.TextSize = _G.NXDS.text.sm
 		body.TextColor3 = C.text; body.TextWrapped = true
 		body.TextXAlignment = Enum.TextXAlignment.Left
 		body.TextYAlignment = Enum.TextYAlignment.Top
@@ -7631,8 +7488,10 @@ do
 					end
 					lines[#lines + 1] = "  " .. marker .. " " .. t.name .. ts
 				end
+			elseif apiNames == nil then
+				lines[#lines + 1] = "Historial no disponible: la API de nombres no respondió."
 			else
-				lines[#lines + 1] = "Sin historial de usernames registrado."
+				lines[#lines + 1] = "Sin cambios de username registrados."
 			end
 
 			if #changes > 0 then
@@ -7651,7 +7510,9 @@ do
 			if entry and entry.snapshots and #entry.snapshots > 0 then
 				local lastSnap = entry.snapshots[#entry.snapshots]
 				lines[#lines + 1] = ""
-				lines[#lines + 1] = "Recolección: " .. os.date("%Y-%m-%d %H:%M", lastSnap.collected_at or 0)
+				if tonumber(lastSnap.collected_at) and lastSnap.collected_at > 0 then
+					lines[#lines + 1] = "Última recolección: " .. os.date("%Y-%m-%d %H:%M", lastSnap.collected_at)
+				end
 				if lastSnap.sources then
 					local srcs = {}
 					for k, v in pairs(lastSnap.sources) do srcs[#srcs + 1] = k .. ": " .. v end
@@ -7677,24 +7538,6 @@ do
 				local ok, lista = pcall(getNameHistory, data.UserId)
 				data._namesCached = (ok and lista) or false
 				actualizar(ok and lista or nil)
-			end)
-		end
-
-		if ANIM.enabled then
-			card.BackgroundTransparency = 1
-			cStroke.Transparency = 1
-			h.TextTransparency = 1
-			body.TextTransparency = 1
-			task.defer(function()
-				if not card.Parent then return end
-				motionTween(card, TweenInfo.new(0.3, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
-					{ BackgroundTransparency = 0 })
-				motionTween(cStroke, TweenInfo.new(0.3, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
-					{ Transparency = 0.4 })
-				motionTween(h, TweenInfo.new(0.25, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
-					{ TextTransparency = 0 })
-				motionTween(body, TweenInfo.new(0.25, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
-					{ TextTransparency = 0 })
 			end)
 		end
 
@@ -7832,6 +7675,25 @@ do
 		{ "joinHover",   "Hover boton unirse.png" },
 	}
 	local ICON_VER = 3
+	-- [GUARDA] Solo se acepta como icono un PNG/JPEG real. Un 404 de GitHub o un
+	-- "Domain not allowed" del proxy se guardaban como .png y el icono quedaba roto.
+	local function isImg(b)
+		return type(b) == "string" and #b > 32
+			and (b:sub(1, 8) == "\137PNG\r\n\26\n" or b:sub(1, 3) == "\255\216\255")
+	end
+	_G.NXIsImg = isImg
+	-- [PERF] Revalidar contra GitHub como mucho cada 12 h y con retraso, para no
+	-- competir por los 6 slots HTTP con la carga del perfil al iniciar.
+	local REVAL_STAMP = "NX_icons_reval_v" .. ICON_VER .. ".txt"
+	local doReval = false
+	if hasFS then
+		local okS, last = pcall(readfile, REVAL_STAMP)
+		last = okS and tonumber(last) or 0
+		if (os.time() - last) > 43200 then
+			doReval = true
+			pcall(writefile, REVAL_STAMP, tostring(os.time()))
+		end
+	end
 	-- Firma del set de iconos (deriva de BASE+ver, no mover).
 	local _iv_sig = string.char(100,114,101,101,110,110,120) .. "/" .. tostring(ICON_VER)
 	_G.NXIconVer = ICON_VER
@@ -7876,6 +7738,11 @@ do
 		_G.NXIcons[key] = ""
 		if loadIcon and hasFS then
 			local localPath = "NX_icon_" .. key .. "_v" .. ICON_VER .. ".png"
+			-- Caché corrupta (texto de error guardado como .png) → se borra y se re-descarga.
+			if isfile(localPath) then
+				local okC, cb = pcall(readfile, localPath)
+				if not (okC and isImg(cb)) then pcall(delfile, localPath) end
+			end
 			if isfile(localPath) then
 				local ok, asset = pcall(loadIcon, localPath)
 				if ok and type(asset) == "string" and asset ~= "" then
@@ -7888,10 +7755,13 @@ do
 				if not loadIcon then return end
 				local localPath = "NX_icon_" .. key .. "_v" .. ICON_VER .. ".png"
 				if _G.NXIcons[key] ~= "" and hasFS and isfile(localPath) then
+					if not doReval then return end
+					task.wait(6)
+					if _G.NXAlive == false then return end
 					local url = file:find("^https?://") and file or (BASE .. file:gsub(" ", "%%20"))
 					url = url .. "?v=" .. tostring(os.time())
 					local ok2, res = pcall(rawGet, url)
-					if ok2 and res and res ~= "" then
+					if ok2 and isImg(res) then
 						local okR, cached = pcall(readfile, localPath)
 						if not (okR and cached and #cached == #res) then
 							pcall(delfile, localPath)
@@ -7909,7 +7779,7 @@ do
 				local body
 				for attempt = 1, 5 do
 					local ok2, res = pcall(rawGet, url)
-					if ok2 and res and res ~= "" then body = res; break end
+					if ok2 and isImg(res) then body = res; break end
 					if attempt < 5 then task.wait(0.8 * attempt) end
 				end
 				if body and body ~= "" then
@@ -8088,9 +7958,9 @@ do
 			pcall(function()
 				local http = game:GetService("HttpService")
 				local url = "https://friends.roblox.com/v1/users/" .. player.UserId .. "/friends"
-				local resp = (syn and syn.request or http_request or request)({Url = url, Method = "GET"})
-				if resp and resp.Body then
-					local data = http:JSONDecode(resp.Body)
+				local respBody = rawGet(url)   -- reintentos + fallback + proxy de respaldo
+				if respBody then
+					local data = http:JSONDecode(respBody)
 					if data and data.data then
 						for _, f in ipairs(data.data) do
 							friendCache[f.id] = true
@@ -8421,7 +8291,7 @@ local function render(data, skipEntrance)
 		showCharacterModal(data.UserId, data.Username)
 	end)
 
-	addShineHover(viewCharBtn)
+	-- addShineHover(viewCharBtn): reemplazado por DS.interact (makeButton); ambos tweeneaban el fondo.
 
 	-- 2 botones: 1 gap de 8px
 	if data.PresenceType == 2 and data.PresencePlace and data.PresenceGame then
@@ -8533,7 +8403,7 @@ local function render(data, skipEntrance)
 			if searchGen ~= renderGen then return end
 			local tries = 0
 			while not (_G.NXIcons and _G.NXIcons.logo_nx and _G.NXIcons.logo_nx ~= "") do
-				tries = tries + 1; if tries > 50 then return end; task.wait(0.3)
+				tries = tries + 1; if tries > 50 then return end; task.wait(0.1)
 				if searchGen ~= renderGen then return end
 			end
 			if nxBadge and nxBadge.Parent then nxBadge.Image = _G.NXIcons.logo_nx end
@@ -8727,7 +8597,7 @@ local function render(data, skipEntrance)
 		local cellCount = 0
 		local function makeInfoCell(icon, label, value, order, copyValue, valueRole, iconKey)
 			local hasIcon = (icon ~= "")
-			local ROW_H = 44
+			local ROW_H = 50
 
 			local cell = Instance.new("Frame", idGrid)
 			cell.LayoutOrder = order
@@ -8745,7 +8615,7 @@ local function render(data, skipEntrance)
 			local textStart = 0
 			if hasIcon then
 				local icoImg = Instance.new("ImageLabel", cell)
-				icoImg.Size = UDim2.fromOffset(22, 22)
+				icoImg.Size = UDim2.fromOffset(28, 28)
 				icoImg.AnchorPoint = Vector2.new(0, 0.5)
 				icoImg.Position = UDim2.new(0, 0, 0.5, 0)
 				icoImg.BackgroundTransparency = 1
@@ -8754,14 +8624,15 @@ local function render(data, skipEntrance)
 				icoImg.ScaleType = Enum.ScaleType.Fit
 				icoImg.ResampleMode = Enum.ResamplerMode.Default
 				themed(icoImg, "ImageColor3", "accent")
-				textStart = 30
+				textStart = 40
 			end
 
 			local lbl = Instance.new("TextLabel", cell)
 			lbl.Size = UDim2.new(0.4, -textStart, 1, 0)
 			lbl.Position = UDim2.new(0, textStart, 0, 0)
 			lbl.BackgroundTransparency = 1
-			lbl.Font = Enum.Font.Gotham; lbl.TextSize = DS.text.sm
+			lbl.FontFace = Font.new("rbxasset://fonts/families/GothamSSm.json", Enum.FontWeight.Medium)
+			lbl.TextSize = DS.text.md
 			lbl.TextColor3 = C.subtext; lbl.Text = label
 			lbl.TextXAlignment = Enum.TextXAlignment.Left
 			lbl.TextYAlignment = Enum.TextYAlignment.Center
@@ -8773,7 +8644,8 @@ local function render(data, skipEntrance)
 			val.Size = UDim2.new(0.6, rOff, 1, 0)
 			val.Position = UDim2.new(0.4, 0, 0, 0)
 			val.BackgroundTransparency = 1
-			val.Font = Enum.Font.GothamBold; val.TextSize = DS.text.md
+			val.FontFace = Font.new("rbxasset://fonts/families/GothamSSm.json", Enum.FontWeight.SemiBold)
+			val.TextSize = DS.text.md + 1
 			val.TextColor3 = valueRole and C[valueRole] or C.text
 			val.Text = tostring(value or "\226\128\148")
 			val.TextXAlignment = Enum.TextXAlignment.Right
@@ -8888,7 +8760,22 @@ local function render(data, skipEntrance)
 		end
 
 		-- Altura explícita: evita nested AutomaticSize (causa de card colapsada)
-		idGrid.Size = UDim2.new(1, 0, 0, cellCount * 44)
+		idGrid.Size = UDim2.new(1, 0, 0, cellCount * 50)
+		-- FIX: idCard (AutomaticSize Y + ClipsDescendants) calculaba su alto ANTES
+		-- de que idGrid tuviera tamaño, y Roblox no re-mide hasta otro cambio de
+		-- layout (p. ej. hacer scroll): solo se veía el fondo y el grid quedaba
+		-- recortado. Se fuerza el re-cálculo en el siguiente frame.
+		task.defer(function()
+			if not idCard.Parent then return end
+			idCard.AutomaticSize = Enum.AutomaticSize.None
+			idCard.AutomaticSize = Enum.AutomaticSize.Y
+			local sc = idCard.Parent
+			if sc:IsA("ScrollingFrame") then
+				local cp = sc.CanvasPosition
+				sc.CanvasPosition = cp + Vector2.new(0, 1)
+				sc.CanvasPosition = cp
+			end
+		end)
 	end
 
 	if data.RobloxBadges and #data.RobloxBadges > 0 then
@@ -9345,7 +9232,10 @@ local function render(data, skipEntrance)
 		if currentData == nil or currentData.UserId ~= itemsFor then return end
 		if not badgesCard.Parent then return end
 		local b = bodyOf(badgesCard); if not b then return end
-		if not badges then b.Text = "No disponible." ; return end
+		if not badges then
+			b.Text = "No disponible: Roblox ahora exige iniciar sesión para listar badges de otros usuarios."
+			return
+		end
 		local descartados = 0
 		if Shield.flags.data then
 			badges, descartados = Shield.valid.list(badges, Shield.shape.badge)
@@ -9458,7 +9348,9 @@ local function render(data, skipEntrance)
 
 	-- ---------- USERNAME INTELLIGENCE (historial + cambios entre snapshots) ----------
 	if _G.NXIntel then
-		_G.NXIntel.buildCard(analysisScroll, data, 2)
+		-- [GUARDA] Un error de render no debe dejar la tarjeta vacía en silencio: se avisa en consola.
+		local okIntel, errIntel = pcall(_G.NXIntel.buildCard, analysisScroll, data, 2)
+		if not okIntel then warn("[NXIntel] buildCard falló: " .. tostring(errIntel)) end
 	end
 
 	-- ¿Hay base suficiente para puntuar? Si faltan 2+ pilares (amigos, badges,
@@ -9736,12 +9628,7 @@ do
 			if animate and ANIM.enabled then
 				local sc = b:FindFirstChild("_ThemeScale")
 				if not sc then sc = Instance.new("UIScale", b); sc.Name = "_ThemeScale" end
-				if sel then
-					sc.Scale = 0.94
-					motionTween(sc, TweenInfo.new(0.26, Enum.EasingStyle.Quint, Enum.EasingDirection.Out), { Scale = 1 })
-				else
-					motionTween(sc, TweenInfo.new(0.22, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), { Scale = 1 })
-				end
+				sc.Scale = 1   -- sin pop de escala al seleccionar tema
 			end
 		end
 	end
@@ -9937,7 +9824,9 @@ do
 
 		local log = {}
 		local fixes = 0
+		local notes = {}   -- acciones de mantenimiento (no cuentan como reparación)
 		task.defer(function()
+			local okRun, errRun = pcall(function()
 			-- 1. Limpiar roleMap (entradas muertas de themed())
 			local antes = #roleMap
 			local n = 0
@@ -10026,10 +9915,10 @@ do
 			pcall(repaint)
 
 			-- 7. Re-renderizar perfil cargado si existe
-			if currentData then
-				fixes = fixes + 1
-				log[#log + 1] = "✓ Perfil re-renderizado"
-				pcall(render, currentData, true)
+			-- [FIX] No re-renderizar durante un análisis en curso (pisaría el resultado nuevo).
+			if currentData and not NXWin.analyzing then
+				local okR = pcall(render, currentData, true)
+				notes[#notes + 1] = okR and "• Perfil re-renderizado" or "✗ Re-render del perfil falló"
 			end
 
 			-- 8. Limpiar GUIs huérfanas del analyzer anterior
@@ -10086,11 +9975,11 @@ do
 							pcall(function()
 								local url = _G.NXIconDefs[key]
 								if not url then return end
-								url = url .. "?v=" .. tostring(os.time())
+								url = url .. (string.find(url, "?", 1, true) and "&" or "?") .. "v=" .. tostring(os.time())
 								local body
 								for att = 1, 3 do
 									local ok2, res = pcall(rawGet, url)
-									if ok2 and res and res ~= "" then body = res; break end
+									if ok2 and (not _G.NXIsImg or _G.NXIsImg(res)) and res and res ~= "" then body = res; break end
 									task.wait(1 * att)
 								end
 								if not body or body == "" then return end
@@ -10108,9 +9997,8 @@ do
 
 			-- 11. Verificar Head Tags
 			if _G.NXHeadTags and _G.NXHeadTags.Refresh then
-				pcall(_G.NXHeadTags.Refresh)
-				fixes = fixes + 1
-				log[#log + 1] = "✓ Head Tags re-sincronizados"
+				local okH = pcall(_G.NXHeadTags.Refresh)
+				notes[#notes + 1] = okH and "• Head Tags re-sincronizados" or "✗ Head Tags: Refresh falló"
 			end
 
 			-- 12. Verificar _G.NXTheme bridge
@@ -10128,8 +10016,18 @@ do
 			local sc = repairBtn:FindFirstChildOfClass("UIScale")
 			if sc then sc.Scale = 1 end
 
+			end)
+			-- [FIX] Un error en cualquier paso ya no deja el botón bloqueado en "Reparando…".
+			if not okRun then
+				log[#log + 1] = "✗ Error durante la reparación: " .. tostring(errRun)
+				warn("[RPA] " .. tostring(errRun))
+			end
+			for _, nt in ipairs(notes) do log[#log + 1] = nt end
 			-- Resultado
-			if fixes == 0 then
+			if not okRun then
+				repairStatus.TextColor3 = C.bad
+				repairBtn.Text = "Reparación incompleta"
+			elseif fixes == 0 then
 				log[#log + 1] = "Sin problemas detectados."
 				repairStatus.TextColor3 = C.good
 				repairBtn.Text = "Todo en orden"
@@ -10217,7 +10115,7 @@ end
 -- ====================== NX CONTROL CENTER (Panel Admin) ======================
 -- Pestaña exclusiva para administradores (permissions.admin == true).
 -- Se construye y añade al tab bar dinámicamente desde NXCore.onReady().
--- Secciones: Dashboard · Licencias · Avisos · Tags · Permisos.
+-- Secciones: Dashboard · Avisos · Tags · Permisos.
 -- Usa los helpers del scope padre: createTab, makeScroll, addRow, C, themed,
 -- onRepaint, content, nxTags, player, NXCore.
 local function buildAdminPanel()
@@ -10268,7 +10166,6 @@ local function buildAdminPanel()
 	-- Crea un botón de sub-navegación y su página vacía.
 	local SUB_SECTIONS = {
 		{ id = "dashboard", label = "Dashboard"  },
-		{ id = "licenses",  label = "Licencias"  },
 		{ id = "warnings",  label = "Avisos"      },
 		{ id = "tags",      label = "Tags"         },
 		{ id = "perms",     label = "Permisos"     },
@@ -10414,10 +10311,9 @@ local function buildAdminPanel()
 		gl.CellSize    = UDim2.new(0.5, -5, 0, 62)
 		gl.CellPadding = UDim2.new(0, 6, 0, 6)
 		gl.SortOrder   = Enum.SortOrder.LayoutOrder
-		statCard(grid, "Licencias",  NXCore.countOf("licenses"),    C.good,    1)
-		statCard(grid, "Avisos",     NXCore.countOf("warnings"),     C.warn,    2)
-		statCard(grid, "Tags NX",    NXCore.countTags(),             C.accent,  3)
-		statCard(grid, "Permisos",   NXCore.countOf("permissions"),  C.subtext, 4)
+		statCard(grid, "Avisos",     NXCore.countOf("warnings"),     C.warn,    1)
+		statCard(grid, "Tags NX",    NXCore.countTags(),             C.accent,  2)
+		statCard(grid, "Permisos",   NXCore.countOf("permissions"),  C.subtext, 3)
 
 		-- Estado de carga de archivos remotos
 		local stCard = _G.NXDS.makeCard(sf, {order = 2})
@@ -10429,7 +10325,7 @@ local function buildAdminPanel()
 		stTitle.Text = "Archivos remotos"; stTitle.TextXAlignment = Enum.TextXAlignment.Left
 		themed(stTitle, "TextColor3", "accent")
 
-		for i, f in ipairs({ {"licenses.json","licenses"}, {"warnings.json","warnings"}, {"permissions.json","permissions"} }) do
+		for i, f in ipairs({ {"warnings.json","warnings"}, {"permissions.json","permissions"} }) do
 			local ok = not d.failed[f[2]]
 			local fRow = Instance.new("Frame", stCard)
 			fRow.LayoutOrder = i; fRow.Size = UDim2.new(1,0,0,22); fRow.BackgroundTransparency = 1
@@ -10487,27 +10383,6 @@ local function buildAdminPanel()
 			pVal.Text = has and "Si" or "No"
 			pVal.TextXAlignment = Enum.TextXAlignment.Right
 		end
-	end
-
-	-- ── LICENCIAS ─────────────────────────────────────────────────────────
-	do
-		local sf = aScroll(subPages.licenses)
-		local hdr = Instance.new("TextLabel", sf)
-		hdr.LayoutOrder = 0; hdr.Size = UDim2.new(1,-4,0,24)
-		hdr.BackgroundTransparency = 1; hdr.Font = Enum.Font.GothamBold
-		hdr.TextSize = 14; hdr.TextColor3 = C.accent
-		hdr.Text = "Licencias activas  (" .. NXCore.countOf("licenses") .. ")"
-		hdr.TextXAlignment = Enum.TextXAlignment.Left
-		themed(hdr, "TextColor3", "accent")
-
-		tRow(sf, {"UserId", "Estado", "Cargado"}, true, 1)
-		local loadedAt = d.loadedAt > 0 and os.date("%H:%M:%S", d.loadedAt) or "—"
-		local rOrder = 2
-		for uid, active in pairs(d.licenses) do
-			tRow(sf, {uid, active and "Activa" or "Inactiva", loadedAt}, false, rOrder)
-			rOrder = rOrder + 1
-		end
-		if rOrder == 2 then emptyNote(sf, "Sin datos (archivo vacío o no disponible).", 2) end
 	end
 
 	-- ── AVISOS ────────────────────────────────────────────────────────────
@@ -10859,7 +10734,7 @@ local searchGen = 0
 local function unlockTabs()
 	NXWin.analyzing = false
 	for _, t in ipairs(tabs) do
-		t.AutoButtonColor = true
+		t.AutoButtonColor = false   -- nunca true: Roblox pinta un recuadro al pulsar
 		TweenService:Create(t, TweenInfo.new(0.2), { TextTransparency = 0 }):Play()
 	end
 	paintTabs(false)
@@ -10889,8 +10764,10 @@ analyze = function(input)
 	NXWin.startScan()
 
 	local failsafeGen = searchGen
-	task.delay(20, function()
+	-- 45 s: gatherData puede tardar 15 s + resolución de nombre con reintentos.
+	task.delay(45, function()
 		if analyzing and searchGen == failsafeGen then
+			searchGen = searchGen + 1   -- invalida el resultado tardío (no pinta encima)
 			analyzing = false
 			unlockTabs()
 			warn("[NX Analyzer] failsafe: analyzing liberado por timeout")
@@ -10972,11 +10849,9 @@ analyze = function(input)
 		-- dentro, de modo que la herramienta sigue "ocupada" durante toda la
 		-- animación (no se puede lanzar otro análisis a medias).
 		local function paint()
-			if mySearchGen ~= searchGen then
-				analyzing = false
-				unlockTabs()
-				return
-			end
+			-- Búsqueda obsoleta: NO liberar 'analyzing' (pertenece a la búsqueda nueva
+			-- que sigue en curso; liberarlo dejaba lanzar otra a la vez y desbloqueaba tabs).
+			if mySearchGen ~= searchGen then return end
 			pcall(Shield.emit)
 			local renderOk, renderErr = pcall(render, outData)
 			if not renderOk then
@@ -11375,23 +11250,9 @@ _G.NXAnalyze = function(input, source)
 	analyze(input)
 end
 
--- ── NXCore integration: licencias + avisos + panel admin ─────────────────
+-- ── NXCore integration: avisos + panel admin ─────────────────
 NXCore.onReady(function()
 	local uid = player.UserId
-
-	-- 1. Licencia: si el sistema cargó y el usuario NO está licenciado, bloquear.
-	if not NXCore.isLicensed(uid) then
-		showLicenseDenied()
-	end
-
-	-- 1b. Sentinel: bloqueo por red social (2 grados de separación).
-	if _G.NXSentinel then
-		task.spawn(function()
-			if _G.NXSentinel.await() then
-				showLicenseDenied()
-			end
-		end)
-	end
 
 	-- 2. Advertencia: mostrar popup si existe una para este usuario.
 	local warning = NXCore.getWarning(uid)
@@ -11408,6 +11269,7 @@ end)
 -- ====================== ARRASTRE ======================
 do
 	local dragInputConn, dragEndedConn
+	local follow, tx, ty, cx, cy
 
 	local function stopDrag()
 		if dragInputConn then dragInputConn:Disconnect(); dragInputConn = nil end
@@ -11424,14 +11286,28 @@ do
 		local ox = p.X.Scale * vp.X + p.X.Offset
 		local oy = p.Y.Scale * vp.Y + p.Y.Offset
 		main.Position = UDim2.fromOffset(ox, oy)
+		-- Smooth drag: el panel sigue al cursor con suavizado exponencial (sin overshoot,
+		-- sin rebote). Independiente del framerate. Se apaga solo al alcanzar el destino.
+		tx, ty, cx, cy = ox, oy, ox, oy
+		if follow then follow:Disconnect(); follow = nil end
+		follow = track(game:GetService("RunService").RenderStepped:Connect(function(dt)
+			local a = ANIM.enabled and (1 - math.exp(-dt * 22)) or 1
+			cx = cx + (tx - cx) * a; cy = cy + (ty - cy) * a
+			if not dragInputConn and math.abs(tx - cx) < 0.5 and math.abs(ty - cy) < 0.5 then
+				cx, cy = tx, ty
+				follow:Disconnect(); follow = nil
+			end
+			main.Position = UDim2.fromOffset(math.round(cx), math.round(cy))
+		end))
 
-		dragInputConn = UserInputService.InputChanged:Connect(function(i)
+		dragInputConn = track(UserInputService.InputChanged:Connect(function(i)
 			if i.UserInputType == Enum.UserInputType.MouseMovement
 				or i.UserInputType == Enum.UserInputType.Touch then
 				local d = i.Position - startMouse
-				main.Position = UDim2.fromOffset(math.round(ox + d.X), math.round(oy + d.Y))
+				tx, ty = ox + d.X, oy + d.Y
+				if not ANIM.enabled then main.Position = UDim2.fromOffset(math.round(tx), math.round(ty)) end
 			end
-		end)
+		end))
 
 		dragEndedConn = input.Changed:Connect(function()
 			if input.UserInputState == Enum.UserInputState.End then
@@ -11525,7 +11401,7 @@ track(resizeGrip.InputBegan:Connect(function(input)
 	local startMouse = input.Position
 	local startSize = main.AbsoluteSize
 	stopResize()
-	resInputConn = UserInputService.InputChanged:Connect(function(i)
+	resInputConn = track(UserInputService.InputChanged:Connect(function(i)
 		if i.UserInputType == Enum.UserInputType.MouseMovement
 			or i.UserInputType == Enum.UserInputType.Touch then
 			local d = i.Position - startMouse
@@ -11533,7 +11409,7 @@ track(resizeGrip.InputBegan:Connect(function(input)
 			local newH = math.max(MIN_H, startSize.Y + d.Y)
 			main.Size = UDim2.new(0, newW, 0, newH)
 		end
-	end)
+	end))
 	resEndedConn = input.Changed:Connect(function()
 		if input.UserInputState == Enum.UserInputState.End then stopResize() end
 	end)
@@ -11544,7 +11420,7 @@ if not httpRequest then
 	statusLabel.Text = "Aviso: " .. EXECUTOR_NAME .. " no expone 'request'; se usará game:HttpGet."
 end
 if _G._NX_shouldProxy and _G._NX_shouldProxy("https://users.roblox.com") then
-	statusLabel.Text = statusLabel.Text .. " · 🛡️ Proxy"
+	statusLabel.Text = statusLabel.Text .. " · Proxy"
 end
 
 -- ====================== NX BROADCAST · AVISOS REMOTOS ======================
@@ -11573,30 +11449,8 @@ end
 --     ]
 --   }
 --
---   AVISO ESTILO ROBLOX (popup centrado tipo "Error al unirse", troll/cosmético):
---   añade  "style": "roblox"  al mensaje. Campos extra:
---     "button"    -- texto del botón (por defecto "Salir")
---     "errorCode" -- número; muestra "(Código de error: N)". Ej: 600
---   { "id":"ban1", "style":"roblox", "title":"Error al unirse",
---     "body":"Has sido expulsado por 4 minutos.", "button":"Salir",
---     "errorCode":600, "duration":0, "enabled":true, "targets":[] }
---
---   BLOQUEO CON TIEMPO (cierra la herramienta y no la pueden usar por X tiempo):
---   añade  "lockMinutes": N  (o "lockSeconds"/"lock" en segundos) al mensaje. El
---   bloqueo se guarda en disco, así que re-ejecutar el script NO lo salta. El
---   tiempo lo administras tú. Para liberar antes: un mensaje con "unlock": true.
---     LOCK:   { "id":"ban-2025", "style":"roblox", "title":"Error al unirse",
---               "body":"...", "errorCode":600, "lockMinutes":5,
---               "enabled":true, "targets":[123456789] }
---     UNLOCK: { "id":"unlock-1", "unlock":true, "enabled":true, "targets":[123456789] }
---   (cada bloqueo se aplica UNA vez por id: para re-bloquear, usa un id nuevo.)
---
 --   Pruebas rápidas SIN tocar GitHub (consola del executor):
 --     _G.NXBroadcast.test()         -- muestra un toast de cada tipo
---     _G.NXBroadcast.testBan()      -- muestra el popup estilo Roblox (como la foto)
---     _G.NXBroadcast.testLock(30)   -- bloquea 30 seg (prueba el cierre). unlock() para salir
---     _G.NXBroadcast.lock(300)      -- bloquea 300 seg manualmente
---     _G.NXBroadcast.unlock()       -- quita el bloqueo
 --     _G.NXBroadcast.refresh()      -- re-descarga el JSON ahora mismo
 --     _G.NXBroadcast.clearSeen()    -- olvida los "once" (vuelven a salir)
 --     _G.NXBroadcast.show({ type="warn", title="Hola", body="Texto", duration=6 })
@@ -11920,219 +11774,17 @@ do
         return entry
     end
 
-    -- ---- aviso estilo POPUP DE ROBLOX (centrado, tipo "Error al unirse") ----
-    -- COSMÉTICO: solo aparece en la pantalla del que ejecuta el script. NO banea
-    -- ni expulsa a nadie de verdad; es una notificación que IMITA el modal de
-    -- Roblox (troll). Colores fijos (look Roblox), no siguen el tema a propósito.
-    local function showRobloxModal(opts)
-        opts = opts or {}
-        -- solo un modal a la vez (si había uno, lo quitamos)
-        local old = gui:FindFirstChild("NXBroadcastModal")
-        if old then old:Destroy() end
-
-        -- fondo oscurecido que bloquea clics detrás (como un modal real)
-        local backdrop = Instance.new("Frame")
-        backdrop.Name = "NXBroadcastModal"
-        backdrop.Size = UDim2.new(1, 0, 1, 0)
-        backdrop.Position = UDim2.new(0, 0, 0, 0)
-        backdrop.BackgroundColor3 = Color3.fromRGB(0, 0, 0)
-        backdrop.BackgroundTransparency = ANIM.enabled and 1 or 0.45
-        backdrop.BorderSizePixel = 0
-        backdrop.Active = true
-        backdrop.ZIndex = 400
-        backdrop.Parent = gui
-
-        -- panel central
-        local panel = Instance.new("CanvasGroup")
-        panel.Name = "Panel"
-        panel.AnchorPoint = Vector2.new(0.5, 0.5)
-        panel.Position = UDim2.new(0.5, 0, 0.5, 0)
-        panel.Size = UDim2.new(0, 420, 0, 0)
-        panel.AutomaticSize = Enum.AutomaticSize.Y
-        panel.BackgroundColor3 = Color3.fromRGB(40, 42, 51)
-        panel.BackgroundTransparency = 0.02
-        panel.BorderSizePixel = 0
-        panel.GroupTransparency = ANIM.enabled and 1 or 0
-        panel.ZIndex = 401
-        panel.Parent = backdrop
-        Instance.new("UICorner", panel).CornerRadius = UDim.new(0, 10)
-        local pst = Instance.new("UIStroke", panel)
-        pst.Color = Color3.fromRGB(70, 73, 85); pst.Transparency = 0.4; pst.Thickness = 1
-        local scale = Instance.new("UIScale", panel)
-        scale.Scale = ANIM.enabled and 0.9 or 1
-
-        local pad = Instance.new("UIPadding", panel)
-        pad.PaddingTop = UDim.new(0, 22); pad.PaddingBottom = UDim.new(0, 18)
-        pad.PaddingLeft = UDim.new(0, 26); pad.PaddingRight = UDim.new(0, 26)
-        local pl = Instance.new("UIListLayout", panel)
-        pl.FillDirection = Enum.FillDirection.Vertical
-        pl.HorizontalAlignment = Enum.HorizontalAlignment.Center
-        pl.SortOrder = Enum.SortOrder.LayoutOrder
-        pl.Padding = UDim.new(0, 14)
-
-        -- título
-        local title = Instance.new("TextLabel", panel)
-        title.BackgroundTransparency = 1
-        title.Size = UDim2.new(1, 0, 0, 26)
-        title.Text = tostring(opts.title or "Error al unirse")
-        title.Font = Enum.Font.GothamBold
-        title.TextSize = 21
-        title.TextColor3 = Color3.fromRGB(255, 255, 255)
-        title.TextXAlignment = Enum.TextXAlignment.Center
-        title.LayoutOrder = 1
-        title.ZIndex = 402
-
-        -- línea divisora bajo el título
-        local divider = Instance.new("Frame", panel)
-        divider.Size = UDim2.new(1, -10, 0, 1)
-        divider.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
-        divider.BackgroundTransparency = 0.82
-        divider.BorderSizePixel = 0
-        divider.LayoutOrder = 2
-        divider.ZIndex = 402
-
-        -- cuerpo (+ "(Código de error: N)" si pasas errorCode)
-        local bodyText = tostring(opts.body or "")
-        local code = tonumber(opts.errorCode)
-        if code then bodyText = bodyText .. "\n(Código de error: " .. tostring(code) .. ")" end
-        local body = Instance.new("TextLabel", panel)
-        body.BackgroundTransparency = 1
-        body.Size = UDim2.new(1, 0, 0, 0)
-        body.AutomaticSize = Enum.AutomaticSize.Y
-        body.Text = bodyText
-        body.Font = Enum.Font.Gotham
-        body.TextSize = 15
-        body.TextColor3 = Color3.fromRGB(225, 226, 232)
-        body.TextWrapped = true
-        body.TextXAlignment = Enum.TextXAlignment.Center
-        body.TextYAlignment = Enum.TextYAlignment.Top
-        body.LineHeight = 1.1
-        body.LayoutOrder = 3
-        body.ZIndex = 402
-
-        -- botón (pastilla clara con texto oscuro, como el de Roblox)
-        local btn = Instance.new("TextButton", panel)
-        btn.Size = UDim2.new(1, 0, 0, 42)
-        btn.BackgroundColor3 = Color3.fromRGB(228, 229, 234)
-        btn.AutoButtonColor = true
-        btn.Text = tostring(opts.button or "Salir")
-        btn.Font = Enum.Font.GothamMedium
-        btn.TextSize = 16
-        btn.TextColor3 = Color3.fromRGB(60, 62, 70)
-        btn.LayoutOrder = 4
-        btn.ZIndex = 402
-        Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 8)
-
-        local dead = false
-        local function dismiss()
-            if dead then return end
-            dead = true
-            motionTween(backdrop, TweenInfo.new(0.18), { BackgroundTransparency = 1 })
-            motionTween(scale, TweenInfo.new(0.18), { Scale = 0.9 })
-            motionTween(panel, TweenInfo.new(0.18, Enum.EasingStyle.Quad, Enum.EasingDirection.In),
-                { GroupTransparency = 1 }, function()
-                    if backdrop and backdrop.Parent then backdrop:Destroy() end
-                end)
-        end
-        btn.MouseButton1Click:Connect(function()
-            dismiss()
-            if type(opts.onButton) == "function" then pcall(opts.onButton) end
-        end)
-
-        -- pop de entrada (escala + fade)
-        motionTween(backdrop, TweenInfo.new(0.18), { BackgroundTransparency = 0.45 })
-        motionTween(panel, TweenInfo.new(0.26, Enum.EasingStyle.Quint, Enum.EasingDirection.Out), { GroupTransparency = 0 })
-        motionTween(scale, TweenInfo.new(0.26, Enum.EasingStyle.Quint, Enum.EasingDirection.Out), { Scale = 1 })
-
-        -- auto-cierre opcional (0 = se queda hasta que pulsen el botón)
-        local duration = tonumber(opts.duration) or 0
-        if duration > 0 then
-            task.delay(duration, function() if not dead then dismiss() end end)
-        end
-
-        return { dismiss = dismiss }
-    end
-
-    -- ---- BLOQUEO REMOTO (cierra la herramienta por X tiempo, administrable) ----
-    -- Si un mensaje trae lock/lockSeconds/lockMinutes, se muestra el popup Y la
-    -- herramienta queda BLOQUEADA hasta que pase ese tiempo. Se guarda en disco
-    -- (NX_lock.json) y en _G, así que aunque re-ejecuten el script durante el
-    -- bloqueo vuelve a salir el popup y NO pueden usarlo hasta que expire.
-    -- El tiempo lo administras TÚ en el JSON. Para liberar antes: manda un mensaje
-    -- con "unlock": true, o usa _G.NXBroadcast.unlock().
-    local LOCK_FILE = "NX_lock.json"
-
-    local function getLock()  -- devuelve la info del bloqueo ACTIVO (until > ahora), o nil
-        local best
-        local function consider(d)
-            if type(d) == "table" then
-                local u = tonumber(d["until"])
-                if u and u > os.time() and (not best or u > tonumber(best["until"])) then best = d end
-            end
-        end
-        if type(_G.NX_LOCK) == "table" then consider(_G.NX_LOCK) end
-        if hasFS then
-            pcall(function()
-                if isfile(LOCK_FILE) then consider(HttpService:JSONDecode(readfile(LOCK_FILE))) end
-            end)
-        end
-        return best
-    end
-
-    local function setLock(d)
-        _G.NX_LOCK = d
-        if hasFS then pcall(function() writefile(LOCK_FILE, HttpService:JSONEncode(d)) end) end
-    end
-
-    local function clearLock()
-        _G.NX_LOCK = nil
-        if hasFS then pcall(function() writefile(LOCK_FILE, HttpService:JSONEncode({ ["until"] = 0 })) end) end
-    end
-
-    local function fmtRemaining(secs)
-        secs = math.max(0, math.floor(secs))
-        local m = math.floor(secs / 60)
-        local s = secs % 60
-        if m > 0 then return string.format("%d min %d seg", m, s) end
-        return string.format("%d seg", s)
-    end
-
-    -- Cierra/inhabilita la herramienta (la quita de la pantalla).
-    local toolClosed = false
-    local function closeTool()
-        if toolClosed then return end
-        toolClosed = true
-        pcall(function() gui.Enabled = false end)
-        task.delay(0.2, function() pcall(function() gui:Destroy() end) end)
-    end
-
-    -- Muestra el popup de bloqueo con el tiempo restante; al pulsar el botón cierra todo.
-    -- DESACTIVADO: nunca se muestra el popup de bloqueo.
-    local function showLockPopup(d)
-        -- no-op
-    end
-
-    -- Inicia un bloqueo NUEVO de 'secs' segundos con los textos dados.
-    -- DESACTIVADO: el kill-switch remoto ya no puede bloquear la herramienta.
-    local function triggerLockout(secs, modalOpts)
-        -- no-op
-    end
-
-    -- Segundos de bloqueo declarados en un mensaje (lock / lockSeconds / lockMinutes), o 0.
-    local function lockSecondsOf(m)
-        local s = tonumber(m.lock) or tonumber(m.lockSeconds)
-        if not s then
-            local mins = tonumber(m.lockMinutes)
-            if mins then s = mins * 60 end
-        end
-        return tonumber(s) or 0
-    end
+    -- [ELIMINADO] Bloqueo remoto por tiempo. Limpia bloqueos viejos que quedaran en disco.
+    _G.NX_LOCK = nil
+    if hasFS then pcall(function() if isfile("NX_lock.json") then delfile("NX_lock.json") end end) end
 
     -- ---- decidir si un mensaje se muestra a ESTE usuario ----
     local shownSession = {}    -- ids ya mostrados en esta sesión (evita repetir al refrescar)
     local function eligible(m)
         if type(m) ~= "table" then return false end
         if m.enabled == false then return false end
+        -- [SIN BANEOS] Restos del sistema de bloqueo/expulsión falsa: nunca se muestran.
+        if m.unlock or m.lock or m.lockSeconds or m.lockMinutes or m.style == "roblox" then return false end
         local exp = tonumber(m.expires)
         if exp and exp > 0 and os.time() > exp then return false end
         local tg = m.targets
@@ -12165,32 +11817,10 @@ do
         end
         task.spawn(function()
             for _, m in ipairs(arr) do
-                if m.unlock == true then
-                    -- mensaje de LIBERACIÓN: quita el bloqueo (si aplica a este user)
-                    if eligible(m) then clearLock() end
-                elseif eligible(m) then
+                if eligible(m) then
                     local id = m.id and tostring(m.id) or nil
                     if id then shownSession[id] = true; if m.once then markSeen(id) end end
-
-                    local lockSecs = lockSecondsOf(m)
-                    if lockSecs > 0 then
-                        -- mensaje con BLOQUEO: cierra la herramienta por X tiempo
-                        local active = getLock()
-                        if active then
-                            showLockPopup(active)          -- ya bloqueado: solo re-mostrar (no reinicia el tiempo)
-                        elseif not (id and seen[id]) then
-                            triggerLockout(lockSecs, {
-                                id = id, title = m.title, body = m.body,
-                                button = m.button, errorCode = m.errorCode or m.code,
-                            })
-                            if id then markSeen(id) end    -- aplicado UNA vez: no re-bloquea tras expirar
-                        end
-                    else
-                        -- estilo modal-Roblox por "style", o por "type" (perdonador:
-                        -- type=roblox/ban/kick/modal también abre el popup; type=error
-                        -- NO, porque ahí "error" es un color de toast válido).
-                        -- DESACTIVADO: los mensajes remotos ya NO pueden abrir el
-                        -- modal estilo "ban/kick" de Roblox. Solo toasts normales.
+                    do
                         pcall(showToast, {
                             type = m.type, title = m.title, body = m.body, image = m.image,
                             duration = tonumber(m.duration) or CONFIG.DEFAULT_DURATION,
@@ -12209,12 +11839,6 @@ do
             local ok, decoded = pcall(function() return HttpService:JSONDecode(body) end)
             if ok and type(decoded) == "table" then consume(decoded) end
         end)
-    end
-
-    -- ---- al cargar: limpiar cualquier bloqueo guardado de antes (kill-switch
-    -- remoto desactivado; nunca vuelve a quedar bloqueado) ----
-    do
-        clearLock()
     end
 
     -- ---- arranque: primer intento con reintentos + refresco periódico ----
@@ -12239,7 +11863,6 @@ do
     -- ---- API pública para pruebas / uso manual ----
     _G.NXBroadcast = {
         show    = function(o) pcall(showToast, o or {}) end,
-        modal   = function(o) pcall(showRobloxModal, o or {}) end,
         refresh = function() fetchNow() end,
         clearSeen = function()
             seen = {}
@@ -12250,31 +11873,6 @@ do
             task.delay(0.2, function() pcall(showToast, { type = "success", title = "¡Listo!",  body = "Operación completada con éxito.",      duration = 6 }) end)
             task.delay(0.4, function() pcall(showToast, { type = "warn",    title = "Cuidado",  body = "Esto es una advertencia importante.",   duration = 6 }) end)
             task.delay(0.6, function() pcall(showToast, { type = "error",   title = "Error",    body = "Algo salió mal. Revisa la consola.",    duration = 0 }) end)
-        end,
-        testBan = function()
-            pcall(showRobloxModal, {
-                title = "Error al unirse",
-                body  = "Esta experiencia o sus moderadores te expulsaron por 4 minutos. Mensaje de moderación:\n\nRoblox has determined that content in this experience violated our Community Standards. You have been temporarily removed.",
-                button = "Salir",
-                errorCode = 600,
-                duration = 0,
-            })
-        end,
-        -- BLOQUEO manual (segundos). Cierra la herramienta y la deja bloqueada.
-        lock = function(secs, opts)
-            opts = opts or {}
-            opts.title = opts.title or "Error al unirse"
-            opts.errorCode = opts.errorCode or 600
-            triggerLockout(tonumber(secs) or 60, opts)
-        end,
-        unlock     = function() clearLock() end,           -- libera el bloqueo
-        lockStatus = function() return getLock() end,      -- info del bloqueo activo o nil
-        testLock   = function(secs)                         -- prueba: bloquea 30s por defecto
-            triggerLockout(tonumber(secs) or 30, {
-                title = "Error al unirse",
-                body  = "Esta experiencia o sus moderadores te expulsaron temporalmente. Mensaje de moderación:\n\nRoblox has determined that content in this experience violated our Community Standards. You have been temporarily removed.",
-                button = "Salir", errorCode = 600,
-            })
         end,
     }
 end
@@ -12400,7 +11998,8 @@ do
 
     task.spawn(function()
         while not (_G.NXIcons and _G.NXIcons.logo_nx and _G.NXIcons.logo_nx ~= "") do
-            task.wait(0.3)
+            if _G.NXAlive == false then return end
+            task.wait(0.1)
         end
         CONFIG.CIRCLE_LOGO_IMAGE = _G.NXIcons.logo_nx
     end)
@@ -13139,6 +12738,7 @@ Animations.luxe = {
             circleIcon.Visible = false
             task.spawn(function()
                 while not (CONFIG.CIRCLE_LOGO_IMAGE and CONFIG.CIRCLE_LOGO_IMAGE ~= "") do
+                    if _G.NXAlive == false then return end
                     task.wait(0.3)
                 end
                 if circleIcon and circleIcon.Parent then
@@ -13354,10 +12954,10 @@ Animations.luxe = {
     --   SHRINK = sale encogiéndose limpio hasta 0.
     --   FADE   = acompaña con transparencia para que no sea un corte seco.
     --   SPIN   = giro corto de "asentamiento" del logo del círculo.
-    local LOD_POP    = TweenInfo.new(0.50, Enum.EasingStyle.Back,   Enum.EasingDirection.Out)
+    local LOD_POP    = TweenInfo.new(0.50, Enum.EasingStyle.Quint,  Enum.EasingDirection.Out)
     local LOD_SHRINK = TweenInfo.new(0.28, Enum.EasingStyle.Quint,  Enum.EasingDirection.In)
     local LOD_FADE   = TweenInfo.new(0.35, Enum.EasingStyle.Sine,   Enum.EasingDirection.Out)
-    local LOD_SPIN   = TweenInfo.new(0.55, Enum.EasingStyle.Back,   Enum.EasingDirection.Out)
+    local LOD_SPIN   = TweenInfo.new(0.55, Enum.EasingStyle.Quint,  Enum.EasingDirection.Out)
 
     local function setLOD(ctx, far)
         ctx.transitioning = true
@@ -13794,6 +13394,10 @@ end
 		local sx = btn.Size.X
 		if sx.Scale <= 0 and sx.Offset < 50 then return end   -- salta los semáforos/iconos
 		if btn:GetAttribute("PrismRipple") then return end
+		-- Tabs excluidas: ClipsDescendants recorta en rectángulo (ignora UICorner) y la
+		-- onda blanca se veía como un cuadro semi-blanco al pulsar. Antes se salvaban
+		-- por tener Offset 0 (AutomaticSize); con ancho fijo (fitTabs) ya no.
+		if btn:IsDescendantOf(tabBar) then return end
 		btn:SetAttribute("PrismRipple", true)
 		btn.ClipsDescendants = true
 		track(btn.MouseButton1Down:Connect(function()
@@ -14082,7 +13686,8 @@ end)()
 			themed(img, "ImageColor3", "accent")
 			task.spawn(function()
 				while not (_G.NXIcons and _G.NXIcons.username and _G.NXIcons.username ~= "") do
-					task.wait(0.3)
+					if _G.NXAlive == false then return end
+					task.wait(0.1)
 				end
 				if img and img.Parent then img.Image = _G.NXIcons.username end
 			end)
@@ -14174,7 +13779,8 @@ end)()
 		discBtn.Size = UDim2.fromOffset(32, 28)
 		task.spawn(function()
 			while not (_G.NXIcons and _G.NXIcons.discord and _G.NXIcons.discord ~= "") do
-				task.wait(0.3)
+				if _G.NXAlive == false then return end
+				task.wait(0.1)
 			end
 			if discBtn and discBtn.Parent then
 				local existing = discBtn:FindFirstChildOfClass("ImageLabel")
@@ -14225,7 +13831,7 @@ end)()
 			while not (_G.NXIcons and _G.NXIcons.tag_icon and _G.NXIcons.tag_icon ~= "") do
 				tries = tries + 1
 				if tries > 50 then return end
-				task.wait(0.3)
+				task.wait(0.1)
 			end
 			if tagBtn and tagBtn.Parent then
 				local existing = tagBtn:FindFirstChildOfClass("ImageLabel")
@@ -14629,7 +14235,7 @@ end)()
 			local spinConn
 			local function startSpin()
 				local t0 = os.clock()
-				spinConn = RunService.RenderStepped:Connect(function()
+				spinConn = track(RunService.RenderStepped:Connect(function()
 					local p = (os.clock() - t0) / SPIN_SECS
 					if p >= 1 then
 						cScale.Scale = 1
@@ -14655,7 +14261,7 @@ end)()
 					local sh = 0.18 + 0.82 * n
 					coin.BackgroundColor3 = Color3.fromRGB(math.floor(14 * sh), math.floor(14 * sh), math.floor(18 * sh))
 					wordmark.TextColor3   = Color3.fromRGB(math.floor(255 * sh), math.floor(255 * sh), math.floor(255 * sh))
-				end)
+				end))
 			end
 
 			-- ── LÍNEA DE TIEMPO · entrada FLIP + ZOOM ──
@@ -14865,16 +14471,11 @@ end)()
 	-- POST JSON (pa' resolver el username EXACTO). El endpoint usernames/users es
 	-- de lectura y NO necesita CSRF/sesión → encuentra nombres exactos que el
 	-- buscador difuso (users/search) a veces no devuelve.
+	-- Reusa el apiPost global (directo primero, proxy solo de respaldo, JSON con pcall).
+	local _sharedApiPost = apiPost
 	local function apiPost(url, bodyTbl)
-		if not httpRequest then return nil end
-		local ok, res = pcall(httpRequest, {
-			Url = url, Method = "POST",
-			Headers = { ["Content-Type"] = "application/json" },
-			Body = HttpService:JSONEncode(bodyTbl),
-		})
-		if not (ok and res and res.Body) then return nil end
-		local ok2, decoded = pcall(function() return HttpService:JSONDecode(res.Body) end)
-		return ok2 and decoded or nil
+		local data = _sharedApiPost(url, bodyTbl)
+		return data
 	end
 
 	-- ====================== CACHÉ DE AVATARES (carga en segundo plano) ======================
@@ -14980,7 +14581,7 @@ end)()
 					Instance.new("UICorner", lbg).CornerRadius = UDim.new(0, 12)
 					task.spawn(function()
 						local iconKey = (_G.NXTheme and _G.NXTheme.glowBgMap and _G.NXTheme.glowBgMap[store.theme]) or "arctic_bg"
-						while not (_G.NXIcons and _G.NXIcons[iconKey] and _G.NXIcons[iconKey] ~= "") do task.wait(0.3) end
+						while not (_G.NXIcons and _G.NXIcons[iconKey] and _G.NXIcons[iconKey] ~= "") do if _G.NXAlive == false then return end; task.wait(0.1) end
 						if lbg and lbg.Parent then
 							lbg.Image = _G.NXIcons[iconKey]
 						end
@@ -15059,7 +14660,7 @@ end)()
 		b.BorderSizePixel = 0
 		b.Active = true
 		b:SetAttribute("rolBase", baseRole)
-		Instance.new("UICorner", b).CornerRadius = UDim.new(0, 6)
+		Instance.new("UICorner", b).CornerRadius = UDim.new(0, 8)
 		if noBubble then
 			b.BackgroundTransparency = 1
 		else
@@ -15077,6 +14678,7 @@ end)()
 				TweenService:Create(b, TweenInfo.new(0.16), { BackgroundColor3 = col(baseRole) }):Play()
 			end)
 		end
+		_G.NXDS.press(b)
 		b.MouseButton1Click:Connect(onClick)
 		return b
 	end
@@ -15135,7 +14737,7 @@ end)()
 				while not (_G.NXIcons and _G.NXIcons.close and _G.NXIcons.close ~= "") do
 					tries = tries + 1
 					if tries > 50 then return end
-					task.wait(0.3)
+					task.wait(0.1)
 				end
 				if closeIco and closeIco.Parent then
 					closeIco.Image = _G.NXIcons.close
@@ -15169,7 +14771,7 @@ end)()
 		searchContainer.BackgroundColor3 = col("input")
 		searchContainer.BorderSizePixel = 0
 		searchContainer.ClipsDescendants = true
-		Instance.new("UICorner", searchContainer).CornerRadius = UDim.new(0, 10)
+		Instance.new("UICorner", searchContainer).CornerRadius = UDim.new(0, 12)
 		pthemed(searchContainer, "BackgroundColor3", "input")
 
 		local cajaStroke = Instance.new("UIStroke", searchContainer)
@@ -15239,7 +14841,7 @@ end)()
 				while not (_G.NXIcons and _G.NXIcons.close and _G.NXIcons.close ~= "") do
 					tries = tries + 1
 					if tries > 50 then return end
-					task.wait(0.3)
+					task.wait(0.1)
 				end
 				if closeBtn and closeBtn.Parent then
 					closeBtn.Image = _G.NXIcons.close
@@ -15310,11 +14912,13 @@ end)()
 			end)
 		end
 
+		_G.NXDS.press(closeBtn)
 		ltrack(closeBtn.MouseButton1Click:Connect(function()
 			cajaBusqueda:ReleaseFocus()
 			collapseSearch(true)
 		end))
 
+		_G.NXDS.press(lupaBtn)
 		ltrack(lupaBtn.MouseButton1Click:Connect(function()
 			if not expanded then
 				expandSearch()
@@ -15430,7 +15034,7 @@ end)()
 	panelSugerencias.ZIndex = 5
 	panelSugerencias.ClipsDescendants = true
 	pthemed(panelSugerencias, "BackgroundColor3", "card")
-	Instance.new("UICorner", panelSugerencias).CornerRadius = UDim.new(0, 6)
+	Instance.new("UICorner", panelSugerencias).CornerRadius = UDim.new(0, 8)
 
 	local strokeSug = Instance.new("UIStroke", panelSugerencias)
 	strokeSug.Thickness = 1
@@ -15474,7 +15078,7 @@ end)()
 		local sConn
 		local function startSmooth()
 			if sConn then return end
-			sConn = game:GetService("RunService").RenderStepped:Connect(function(dt)
+			sConn = ltrack(game:GetService("RunService").RenderStepped:Connect(function(dt)
 				if not scroll or not scroll.Parent then sConn:Disconnect(); sConn = nil return end
 				local maxY = math.max(0, scroll.AbsoluteCanvasSize.Y - scroll.AbsoluteSize.Y)
 				sTarget = math.clamp(sTarget, 0, maxY)
@@ -15487,7 +15091,7 @@ end)()
 					return
 				end
 				scroll.CanvasPosition = Vector2.new(0, sCurrent)
-			end)
+			end))
 		end
 		ltrack({ Disconnect = function() if sConn then sConn:Disconnect(); sConn = nil end end })
 
@@ -15585,7 +15189,7 @@ end)()
 	-- Botón estándar de tarjeta (color por ROL → sincronizado con el tema).
 	local function crearBotonTarjeta(parent, texto, orden, role, accion)
 		local btn = Instance.new("TextButton", parent)
-		btn.Size = UDim2.new(1, 0, 0, 26)
+		btn.Size = UDim2.new(1, 0, 0, 28)
 		btn.LayoutOrder = orden
 		btn.Text = texto
 		btn.Font = Enum.Font.GothamBold
@@ -15594,7 +15198,7 @@ end)()
 		btn.BorderSizePixel = 0
 		btn.AutoButtonColor = false
 		btn:SetAttribute("rolBase", role)
-		Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 6)
+		Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 8)
 		pthemed(btn, "BackgroundColor3", role)
 		pthemed(btn, "TextColor3", "onAccent")
 		local btnStroke = Instance.new("UIStroke", btn)
@@ -15641,9 +15245,9 @@ end)()
 			local nxt = _G.NXTheme
 			local isGlow = nxt and nxt.isGlow and nxt.isGlow()
 			if isGlow then
-				TweenService:Create(btn, TweenInfo.new(0.12, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), { BackgroundTransparency = 0.20 }):Play()
+				TweenService:Create(btn, _G.NXDS.motion.fast, { BackgroundTransparency = 0.20 }):Play()
 			else
-				TweenService:Create(btn, TweenInfo.new(0.12, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), { BackgroundColor3 = lighten(col(role), 0.10) }):Play()
+				TweenService:Create(btn, _G.NXDS.motion.fast, { BackgroundColor3 = lighten(col(role), 0.10) }):Play()
 			end
 			TweenService:Create(btnStroke, TweenInfo.new(0.12), { Transparency = 0.1 }):Play()
 		end)
@@ -15651,12 +15255,13 @@ end)()
 			local nxt = _G.NXTheme
 			local isGlow = nxt and nxt.isGlow and nxt.isGlow()
 			if isGlow then
-				TweenService:Create(btn, TweenInfo.new(0.18, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), { BackgroundTransparency = 0.35 }):Play()
+				TweenService:Create(btn, _G.NXDS.motion.base, { BackgroundTransparency = 0.35 }):Play()
 			else
-				TweenService:Create(btn, TweenInfo.new(0.18, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), { BackgroundColor3 = col(role) }):Play()
+				TweenService:Create(btn, _G.NXDS.motion.base, { BackgroundColor3 = col(role) }):Play()
 			end
 			TweenService:Create(btnStroke, TweenInfo.new(0.18), { Transparency = isGlow and 0.20 or 0.7 }):Play()
 		end)
+		_G.NXDS.press(btn)
 		btn.MouseButton1Click:Connect(function() accion(btn, texto) end)
 		return btn
 	end
@@ -15719,7 +15324,7 @@ end)()
 				header.BorderSizePixel = 0
 				header.LayoutOrder = orden
 				pthemed(header, "BackgroundColor3", "header")
-				Instance.new("UICorner", header).CornerRadius = UDim.new(0, 6)
+				Instance.new("UICorner", header).CornerRadius = UDim.new(0, 8)
 
 				local label = Instance.new("TextLabel", header)
 				label.Size = UDim2.new(1, -16, 1, 0)
@@ -15830,7 +15435,7 @@ end)()
 		tarjeta.LayoutOrder = 0
 		tarjeta.ClipsDescendants = true
 		pthemed(tarjeta, "BackgroundColor3", "card")
-		Instance.new("UICorner", tarjeta).CornerRadius = UDim.new(0, 8)
+		Instance.new("UICorner", tarjeta).CornerRadius = UDim.new(0, 12)
 		do
 			local function applyCardGlass()
 				local nxt = _G.NXTheme
@@ -15948,7 +15553,7 @@ end)()
 		btnAnalizar.TextSize = 13
 		btnAnalizar.BorderSizePixel = 0
 		btnAnalizar.AutoButtonColor = false
-		Instance.new("UICorner", btnAnalizar).CornerRadius = UDim.new(0, 6)
+		Instance.new("UICorner", btnAnalizar).CornerRadius = UDim.new(0, 8)
 		pthemed(btnAnalizar, "BackgroundColor3", "surface")
 		pthemed(btnAnalizar, "TextColor3", "text")
 		local btnStroke = Instance.new("UIStroke", btnAnalizar)
@@ -16132,7 +15737,7 @@ end)()
 		header.BorderSizePixel = 0
 		header.LayoutOrder = BASE_ORDEN_GLOBAL
 		pthemed(header, "BackgroundColor3", "header")
-		Instance.new("UICorner", header).CornerRadius = UDim.new(0, 6)
+		Instance.new("UICorner", header).CornerRadius = UDim.new(0, 8)
 		local label = Instance.new("TextLabel", header)
 		label.Size = UDim2.new(1, -16, 1, 0)
 		label.Position = UDim2.new(0, 10, 0, 0)
@@ -16155,7 +15760,7 @@ end)()
 		tarjeta.LayoutOrder = orden
 		tarjeta.ClipsDescendants = true
 		pthemed(tarjeta, "BackgroundColor3", "card")
-		Instance.new("UICorner", tarjeta).CornerRadius = UDim.new(0, 8)
+		Instance.new("UICorner", tarjeta).CornerRadius = UDim.new(0, 12)
 		local gStroke = Instance.new("UIStroke", tarjeta)
 		gStroke.Thickness = 1; gStroke.Transparency = 0.6
 		gStroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
@@ -16238,7 +15843,7 @@ end)()
 		btnAnalizar.TextSize = 13
 		btnAnalizar.BorderSizePixel = 0
 		btnAnalizar.AutoButtonColor = false
-		Instance.new("UICorner", btnAnalizar).CornerRadius = UDim.new(0, 6)
+		Instance.new("UICorner", btnAnalizar).CornerRadius = UDim.new(0, 8)
 		pthemed(btnAnalizar, "BackgroundColor3", "surface")
 		pthemed(btnAnalizar, "TextColor3", "text")
 		local btnStroke = Instance.new("UIStroke", btnAnalizar)
@@ -16578,6 +16183,7 @@ end)()
 	-- ====================== ARRASTRE ======================
 	do
 		local dragInputConn, dragEndedConn
+		local follow, tx, ty, cx, cy
 
 		local function stopVentanaDrag()
 			if dragInputConn then dragInputConn:Disconnect(); dragInputConn = nil end
@@ -16595,18 +16201,31 @@ end)()
 			local ox = p.X.Scale * vp.X + p.X.Offset
 			local oy = p.Y.Scale * vp.Y + p.Y.Offset
 			ventana.Position = UDim2.fromOffset(ox, oy)
+			tx, ty, cx, cy = ox, oy, ox, oy
+			if follow then follow:Disconnect(); follow = nil end
+			follow = ltrack(game:GetService("RunService").RenderStepped:Connect(function(dt)
+				local a = (store and store.animations == false) and 1 or (1 - math.exp(-dt * 22))
+				cx = cx + (tx - cx) * a; cy = cy + (ty - cy) * a
+				if not dragInputConn and math.abs(tx - cx) < 0.5 and math.abs(ty - cy) < 0.5 then
+					cx, cy = tx, ty
+					follow:Disconnect(); follow = nil
+					posGuardada = UDim2.fromOffset(math.round(tx), math.round(ty))
+				end
+				ventana.Position = UDim2.fromOffset(math.round(cx), math.round(cy))
+			end))
 
-			dragInputConn = UserInputService.InputChanged:Connect(function(i)
+			dragInputConn = ltrack(UserInputService.InputChanged:Connect(function(i)
 				if i.UserInputType == Enum.UserInputType.MouseMovement
 					or i.UserInputType == Enum.UserInputType.Touch then
 					local d = i.Position - startMouse
-					ventana.Position = UDim2.fromOffset(math.round(ox + d.X), math.round(oy + d.Y))
+					tx, ty = ox + d.X, oy + d.Y
+					if store and store.animations == false then ventana.Position = UDim2.fromOffset(math.round(tx), math.round(ty)) end
 				end
-			end)
+			end))
 
 			dragEndedConn = input.Changed:Connect(function()
 				if input.UserInputState == Enum.UserInputState.End then
-					posGuardada = ventana.Position
+					posGuardada = UDim2.fromOffset(math.round(tx), math.round(ty))
 					stopVentanaDrag()
 				end
 			end)
