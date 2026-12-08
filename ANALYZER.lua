@@ -14110,7 +14110,11 @@ end)()
 		divider()
 		pingLabel    = cell(nil, "— ms", C.text, function(parent)
 			local img = Instance.new("ImageLabel", parent)
-			img.Size = UDim2.fromScale(1, 1)
+			-- El PNG del Wi-Fi trae margen transparente: se dibuja más grande que su
+			-- hueco (centrado) para que el trazo visible iguale al de los demás.
+			img.AnchorPoint = Vector2.new(0.5, 0.5)
+			img.Position = UDim2.fromScale(0.5, 0.5)
+			img.Size = UDim2.fromScale(1.2, 1.2)
 			img.BackgroundTransparency = 1
 			img.ScaleType = Enum.ScaleType.Fit
 			img.ResampleMode = Enum.ResamplerMode.Default
