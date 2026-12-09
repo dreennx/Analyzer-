@@ -1,67 +1,296 @@
 {
     "_comment": "NX Tags v2.5 — userId -> { tag }. El LOOK (color/icono/animación/prioridad) sale de roles.json. Agrega campos extra SOLO para override por-usuario (raw gana sobre el rol).",
-
     "11714287699": {
-        "tag":      "NX OWNER"
+        "tag": "NX OWNER"
     },
-
     "11105856278": {
-        "tag":      "NX OWNER",
+        "tag": "NX OWNER",
         "iconImage": "rbxassetid://98710143344488"
     },
-
     "8396392068": {
-        "tag":      "NX OWNER",
-        "icon":     "👑",
+        "tag": "NX OWNER",
+        "icon": "👑",
         "animation": "elite_supreme",
         "priority": 200
     },
-
     "1203838988": {
-        "tag":      "AUTHORIZED"
+        "tag": "AUTHORIZED"
     },
-
     "11144657631": {
-        "tag":      "MEMBER"
+        "tag": "MEMBER"
     },
-
     "11798085344": {
-        "tag":      "MEMBER"
+        "tag": "MEMBER"
     },
-
     "10986358042": {
-        "tag":      "Soporte Especializado"
+        "tag": "Soporte Especializado"
     },
-
     "2865487103": {
-        "tag":      "MEMBER"
+        "tag": "MEMBER"
     },
-
     "11979673625": {
-        "tag":      "MEMBER"
+        "tag": "MEMBER"
     },
-
     "9650555726": {
-        "tag":      "MEMBER"
+        "tag": "MEMBER"
     },
-
     "": {
-        "tag":      "MEMBER"
+        "tag": "MEMBER"
     },
-
-    "": {
-        "tag":      "MEMBER"
+    "USERID_HERE_SUPPORT": {
+        "tag": "SUPPORT SPECIALIST",
+        "iconImage": "rbxassetid://0",
+        "icon": "⌘",
+        "color": "cyan",
+        "animation": "glow",
+        "priority": 80
     },
-
-    "": {
-        "tag":      "MEMBER"
+    "USERID_HERE_3": {
+        "tag": "UI DESIGNER",
+        "iconImage": "rbxassetid://0",
+        "icon": "🎨",
+        "color": "pink",
+        "animation": "gradient",
+        "priority": 75
     },
-
-    "": {
-        "tag":      "MEMBER"
+    "USERID_HERE_CYBER": {
+        "tag": "CYBER SECURITY",
+        "iconImage": "rbxassetid://0",
+        "icon": "🛡️",
+        "color": "blue",
+        "animation": "pulse",
+        "priority": 70
     },
-
-    "": {
-        "tag":      "MEMBER"
+    "USERID_HERE_6": {
+        "tag": "NX MOD",
+        "iconImage": "rbxassetid://0",
+        "icon": "🔵",
+        "color": "blue",
+        "animation": "glow",
+        "priority": 60
+    },
+    "USERID_HERE_7": {
+        "tag": "SPECIAL ACCESS",
+        "iconImage": "rbxassetid://0",
+        "icon": "💎",
+        "color": "purple",
+        "animation": "rainbow",
+        "priority": 50
+    },
+    "9285357008": {
+        "tag": "MEMBER",
+        "iconImage": "rbxassetid://0",
+        "icon": "👥",
+        "color": "white",
+        "animation": "pulse",
+        "priority": 30
+    },
+    "7568396283": {
+        "tag": "MEMBER",
+        "iconImage": "rbxassetid://0",
+        "icon": "👥",
+        "color": "white",
+        "animation": "pulse",
+        "priority": 30
+    },
+    "USERID_MEMBER_3": {
+        "tag": "MEMBER",
+        "iconImage": "rbxassetid://0",
+        "icon": "👥",
+        "color": "white",
+        "animation": "pulse",
+        "priority": 30
+    },
+    "USERID_MEMBER_4": {
+        "tag": "MEMBER",
+        "iconImage": "rbxassetid://0",
+        "icon": "👥",
+        "color": "white",
+        "animation": "pulse",
+        "priority": 30
+    },
+    "USERID_MEMBER_5": {
+        "tag": "MEMBER",
+        "iconImage": "rbxassetid://0",
+        "icon": "👥",
+        "color": "white",
+        "animation": "pulse",
+        "priority": 30
+    },
+    "USERID_MEMBER_6": {
+        "tag": "MEMBER",
+        "iconImage": "rbxassetid://0",
+        "icon": "👥",
+        "color": "white",
+        "animation": "pulse",
+        "priority": 30
+    },
+    "USERID_MEMBER_7": {
+        "tag": "MEMBER",
+        "iconImage": "rbxassetid://0",
+        "icon": "👥",
+        "color": "white",
+        "animation": "pulse",
+        "priority": 30
+    },
+    "USERID_MEMBER_8": {
+        "tag": "MEMBER",
+        "iconImage": "rbxassetid://0",
+        "icon": "👥",
+        "color": "white",
+        "animation": "pulse",
+        "priority": 30
+    },
+    "USERID_MEMBER_9": {
+        "tag": "MEMBER",
+        "iconImage": "rbxassetid://0",
+        "icon": "👥",
+        "color": "white",
+        "animation": "pulse",
+        "priority": 30
+    },
+    "USERID_MEMBER_10": {
+        "tag": "MEMBER",
+        "iconImage": "rbxassetid://0",
+        "icon": "👥",
+        "color": "white",
+        "animation": "pulse",
+        "priority": 30
+    },
+    "USERID_MEMBER_11": {
+        "tag": "MEMBER",
+        "iconImage": "rbxassetid://0",
+        "icon": "👥",
+        "color": "white",
+        "animation": "pulse",
+        "priority": 30
+    },
+    "USERID_MEMBER_12": {
+        "tag": "MEMBER",
+        "iconImage": "rbxassetid://0",
+        "icon": "👥",
+        "color": "white",
+        "animation": "pulse",
+        "priority": 30
+    },
+    "USERID_MEMBER_13": {
+        "tag": "MEMBER",
+        "iconImage": "rbxassetid://0",
+        "icon": "👥",
+        "color": "white",
+        "animation": "pulse",
+        "priority": 30
+    },
+    "USERID_MEMBER_14": {
+        "tag": "MEMBER",
+        "iconImage": "rbxassetid://0",
+        "icon": "👥",
+        "color": "white",
+        "animation": "pulse",
+        "priority": 30
+    },
+    "USERID_MEMBER_15": {
+        "tag": "MEMBER",
+        "iconImage": "rbxassetid://0",
+        "icon": "👥",
+        "color": "white",
+        "animation": "pulse",
+        "priority": 30
+    },
+    "USERID_MEMBER_16": {
+        "tag": "MEMBER",
+        "iconImage": "rbxassetid://0",
+        "icon": "👥",
+        "color": "white",
+        "animation": "pulse",
+        "priority": 30
+    },
+    "USERID_MEMBER_17": {
+        "tag": "MEMBER",
+        "iconImage": "rbxassetid://0",
+        "icon": "👥",
+        "color": "white",
+        "animation": "pulse",
+        "priority": 30
+    },
+    "USERID_MEMBER_18": {
+        "tag": "MEMBER",
+        "iconImage": "rbxassetid://0",
+        "icon": "👥",
+        "color": "white",
+        "animation": "pulse",
+        "priority": 30
+    },
+    "USERID_MEMBER_19": {
+        "tag": "MEMBER",
+        "iconImage": "rbxassetid://0",
+        "icon": "👥",
+        "color": "white",
+        "animation": "pulse",
+        "priority": 30
+    },
+    "USERID_MEMBER_20": {
+        "tag": "MEMBER",
+        "iconImage": "rbxassetid://0",
+        "icon": "👥",
+        "color": "white",
+        "animation": "pulse",
+        "priority": 30
+    },
+    "USERID_MEMBER_21": {
+        "tag": "MEMBER",
+        "iconImage": "rbxassetid://0",
+        "icon": "👥",
+        "color": "white",
+        "animation": "pulse",
+        "priority": 30
+    },
+    "USERID_MEMBER_22": {
+        "tag": "MEMBER",
+        "iconImage": "rbxassetid://0",
+        "icon": "👥",
+        "color": "white",
+        "animation": "pulse",
+        "priority": 30
+    },
+    "USERID_MEMBER_23": {
+        "tag": "MEMBER",
+        "iconImage": "rbxassetid://0",
+        "icon": "👥",
+        "color": "white",
+        "animation": "pulse",
+        "priority": 30
+    },
+    "USERID_MEMBER_24": {
+        "tag": "MEMBER",
+        "iconImage": "rbxassetid://0",
+        "icon": "👥",
+        "color": "white",
+        "animation": "pulse",
+        "priority": 30
+    },
+    "2027800995": {
+        "tag": "MEMBER",
+        "iconImage": "rbxassetid://0",
+        "icon": "👥",
+        "color": "white",
+        "animation": "pulse",
+        "priority": 30
+    },
+    "USERID_HERE_10": {
+        "tag": "CONTENT CREATOR",
+        "iconImage": "rbxassetid://0",
+        "icon": "🎥",
+        "color": "red",
+        "animation": "glow",
+        "priority": 20
+    },
+    "USERID_HERE_AUTHORIZED": {
+        "tag": "AUTHORIZED",
+        "iconImage": "rbxassetid://0",
+        "icon": "🟢",
+        "color": "green",
+        "animation": "shine",
+        "priority": 10
     }
 }
