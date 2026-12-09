@@ -1,0 +1,67 @@
+{
+    "_comment": "NX Tags v2.5 — userId -> { tag }. El LOOK (color/icono/animación/prioridad) sale de roles.json. Agrega campos extra SOLO para override por-usuario (raw gana sobre el rol).",
+
+    "11714287699": {
+        "tag":      "NX OWNER"
+    },
+
+    "11105856278": {
+        "tag":      "NX OWNER",
+        "iconImage": "rbxassetid://98710143344488"
+    },
+
+    "8396392068": {
+        "tag":      "NX OWNER",
+        "icon":     "👑",
+        "animation": "elite_supreme",
+        "priority": 200
+    },
+
+    "1203838988": {
+        "tag":      "AUTHORIZED"
+    },
+
+    "11144657631": {
+        "tag":      "MEMBER"
+    },
+
+    "11798085344": {
+        "tag":      "MEMBER"
+    },
+
+    "10986358042": {
+        "tag":      "Soporte Especializado"
+    },
+
+    "2865487103": {
+        "tag":      "MEMBER"
+    },
+
+    "11979673625": {
+        "tag":      "MEMBER"
+    },
+
+    "9650555726": {
+        "tag":      "MEMBER"
+    },
+
+    "": {
+        "tag":      "MEMBER"
+    },
+
+    "": {
+        "tag":      "MEMBER"
+    },
+
+    "": {
+        "tag":      "MEMBER"
+    },
+
+    "": {
+        "tag":      "MEMBER"
+    },
+
+    "": {
+        "tag":      "MEMBER"
+    }
+}
