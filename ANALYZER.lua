@@ -1139,9 +1139,9 @@ end
 -- otra mitad apuntando al sitio viejo, sin ningún aviso.
 _G.NXTagRepo = {
 	-- URL rota en fragmentos para que un grep casual no mapee la infra.
-	base = ("https://" .. "raw.githubuser" .. "content.com/" .. "dree" .. "nnx" .. "/nx-tags/" .. "refs/heads/main/"),
+	base = ("https://" .. "raw.githubuser" .. "content.com/" .. "dree" .. "nnx" .. "/Analyzer-/" .. "refs/heads/main/tags/"),
 }
-_G.NXTagRepo.tags = _G.NXTagRepo.base .. "tags.json"
+_G.NXTagRepo.tags = _G.NXTagRepo.base .. "v2/tags.json"
 
 -- Descarga + parseo de JSON en UN solo sitio. Antes esto estaba reescrito
 -- cuatro veces (aquí suelto, en NX Core, en NX V2 y en los head tags), cada
@@ -1279,6 +1279,10 @@ end
 function _G.NXTagKit.alCargarLegacy(fn)
 	if nxTags ~= nil then task.defer(fn) else table.insert(nxTagsListos, fn) end
 end
+-- Legacy compartido: los head tags reutilizan la descarga inicial (sin bajar
+-- el mismo tags.json dos veces) y, en cada recarga, actualizan el del perfil.
+function _G.NXTagKit.getLegacy() return nxTags end
+function _G.NXTagKit.setLegacy(t) if type(t) == "table" then nxTags = t end end
 
 local function nxColor(name)
 	return _G.NXTagKit.color(name)
@@ -1286,6 +1290,8 @@ end
 
 -- Devuelve { tag, icon, color(Color3) } para un userId, o nil si no tiene tag.
 local function getNXTag(userId)
+	local _v = _G.NXResolve and _G.NXResolve(userId)   -- archivo único v2/tags.json + roles.json
+	if _v then return { tag = _v.tag, icon = _v.icon, color = _v.color } end
 	if type(nxTags) ~= "table" then return nil end
 	local entry = nxTags[tostring(userId)]
 	if type(entry) ~= "table" then return nil end
@@ -1324,9 +1330,20 @@ do
 		inflight[f] = true
 		task.spawn(function()
 			local t = _G.NXJson(BASE .. f .. "?v=" .. tostring(os.time()))
-			if t then cache[f], at[f] = t, os.clock() end
+			local cambio = false
+			if t then
+				local okE, nuevo = pcall(function() return HttpService:JSONEncode(t) end)
+				cambio = okE and nuevo ~= at[f .. "#sig"]
+				if okE then at[f .. "#sig"] = nuevo end
+				cache[f], at[f] = t, os.clock()
+			end
 			inflight[f] = nil
 			avisarSiListo()
+			-- Si el contenido cambió, los head tags se redibujan ya (sin esperar
+			-- a su temporizador de 5 min). Solo redibuja: no vuelve a descargar.
+			if cambio and _G.NXHeadTags and _G.NXHeadTags.Redraw then
+				pcall(_G.NXHeadTags.Redraw)
+			end
 		end)
 	end
 	local function dget(f) return cache[f] end
@@ -9343,6 +9360,12 @@ local function render(data, skipEntrance)
 			error      = { "Datos no verificables", "bad",  "Parte de la respuesta no pasó la validación y no se muestra." },
 		}
 		local e = ETIQ[st] or ETIQ.verified
+		-- Con Validación de datos OFF, S.check marca todo "ok" sin validar:
+		-- decir "Datos verificados" sería falso. Se etiqueta como lo que es.
+		if not Shield.flags.data or not Shield.flags.api then
+			st = "unverified"
+			e = { "Datos sin verificar", "warn", "Hay protecciones de NX Shields desactivadas: los datos se muestran tal como llegaron, sin validar." }
+		end
 		-- En modo normal esta tarjeta solo aparece si hay algo que advertir: con
 		-- todo verificado no aporta nada y se come la primera pantalla.
 		if st ~= "verified" or Shield.adv() then
@@ -9803,12 +9826,14 @@ do
 	local DS = _G.NXDS
 	DS.makeToggleRow(settingsScroll,
 		"Modo avanzado",
-		"Desgloses de puntuaciones y recolección profunda en la pestaña Huella.",
+		"Desgloses del modelo, detalle de integridad, identificadores técnicos y recolección profunda en Huella.",
 		store.advanced == true, 5, function(on)
 			store.advanced = on
 			saveStore()
-			if rerenderCurrent then pcall(rerenderCurrent) end
-			if _G.NXOSINT and _G.NXOSINT.reset then pcall(_G.NXOSINT.reset) end
+			-- render() ya resetea Huella; un segundo reset la reconstruía dos
+			-- veces (peticiones duplicadas). Solo se resetea si no hay perfil.
+			if currentData and rerenderCurrent then pcall(rerenderCurrent)
+			elseif _G.NXOSINT and _G.NXOSINT.reset then pcall(_G.NXOSINT.reset) end
 		end)
 end
 
@@ -10741,7 +10766,10 @@ end
 -- Va como método de Shield (no como local de raíz) para no gastar registros.
 function Shield.textoEstado(data)
 	local st = data and data._state
-	if st == "verified" then return "✓ Verificado." end
+	if st == "verified" then
+		if not (Shield.flags.api and Shield.flags.data) then return "Listo · sin verificar (Shields desactivado)." end
+		return "✓ Verificado."
+	end
 	if st == "partial" then
 		local n = #Shield.problemas(data)
 		return "◑ Parcial · " .. n .. " dato(s) no disponibles."
@@ -10900,10 +10928,9 @@ end))
 -- ╠══════════════════════════════════════════════════════════════════════╣
 -- ║  Traducción al ecosistema de Roblox de tres herramientas clásicas:    ║
 -- ║                                                                       ║
--- ║  Sherlock → "¿dónde EXISTE esta identidad?". Roblox es un universo    ║
--- ║    cerrado, así que en vez de rastrear cientos de redes se comprueban ║
--- ║    los espacios donde una cuenta de Roblox deja huella: DevForum,     ║
--- ║    experiencias publicadas, grupos que dirige, catálogo e inventario. ║
+-- ║  (La sección Sherlock — DevForum/grupos/catálogo — NO está activa;    ║
+-- ║    se retiró. Esta pestaña hoy solo tiene Estado, Recolección e       ║
+-- ║    Informe. No describir comprobaciones que no se hacen.)             ║
 -- ║  Maigret → recolección profunda: listas completas y cifras totales,   ║
 -- ║    no las muestras de 10 que enseña la pestaña Items.                 ║
 -- ║  Holehe → Roblox NO expone el correo de NADIE, así que "¿en qué       ║
@@ -11111,7 +11138,9 @@ do
 		res.verificada = { texto = lVer.Text }
 
 		local lCoin = fila(cEst, 4, "Nombre visible")
-		if tostring(data.DisplayName):lower() ~= tostring(data.Username):lower() then
+		if data.DisplayName == nil or data.DisplayName == "" then
+			marcar(lCoin, "nd")
+		elseif tostring(data.DisplayName):lower() ~= tostring(data.Username):lower() then
 			marcar(lCoin, "no", "Distinto del @usuario")
 		else
 			marcar(lCoin, "si", "Igual al @usuario")
@@ -11139,15 +11168,52 @@ do
 		end
 
 		-- ── 3) RECOLECCIÓN PROFUNDA (Maigret) · solo en modo avanzado ──────
+		-- ── 2) IDENTIFICADORES TÉCNICOS · solo en modo avanzado ─────────────
+		-- Datos crudos ya obtenidos (0 peticiones extra), con su fuente, para
+		-- pivotar a otras herramientas sin reinterpretación.
 		if Shield.adv() then
-			local cRec = tarjeta(1, "Recolección profunda",
+			local cTec = tarjeta(1, "Identificadores técnicos",
+				"Valores crudos de la API, sin interpretar. Útiles para pivotar.")
+			local function crudo(o, et, val)
+				local lbl = fila(cTec, o, et)
+				if val == nil or val == "" then marcar(lbl, "nd") else marcar(lbl, "si", tostring(val)) end
+				lbl.TextColor3 = C.text
+			end
+			crudo(2, "UserId", uid)
+			crudo(3, "Creada (días)", (data.Created ~= "No disponible") and data.AccountAgeDays or nil)
+			crudo(4, "Presencia (tipo)", data.PresenceType and (tostring(data.PresenceType)
+				.. " · 0 offline / 1 web / 2 juego / 3 studio") or nil)
+			crudo(5, "PlaceId en curso", data.PresencePlace)
+			crudo(6, "Grupo primario", type(data.PrimaryGroup) == "table"
+				and (tostring(data.PrimaryGroup.name or "?") .. " · " .. tostring(data.PrimaryGroup.id or "?"))
+				or data.PrimaryGroup)
+			crudo(7, "user-profile-api", data.ProfileApiOk == true and "respondió"
+				or (data.ProfileApiOk == false and "sin respuesta" or nil))
+			crudo(8, "Estado NX Shields", data._state)
+		end
+
+		if Shield.adv() then
+			local cRec = tarjeta(2, "Recolección profunda",
 				"Cifras completas, no las muestras de 10 de la pestaña Items.")
 
 			local lBadges = fila(cRec, 2, "Badges (total)")
 			comprobar(miGen, lBadges, "badgesTotal", function()
-				local n = countPaged("https://badges.roblox.com/v1/users/" .. uid .. "/badges", 100)
-				if n == nil then return "nd" end
-				return "si", tostring(n)
+				-- Antes: una sola página (countPaged) → "100+" vendido como total.
+				-- Ahora pagina con cursor hasta 10 páginas (1000 badges).
+				local n, cur = 0, nil
+				for _ = 1, 10 do
+					local u = "https://badges.roblox.com/v1/users/" .. uid .. "/badges?limit=100&sortOrder=Asc"
+						.. (cur and ("&cursor=" .. cur) or "")
+					local d = apiGet(u)
+					if not d or type(d.data) ~= "table" then
+						if n == 0 then return "nd" end
+						return "nd", n .. "+ (paginación cortada)"
+					end
+					n = n + #d.data
+					cur = d.nextPageCursor
+					if not cur or cur == "" then return (n > 0) and "si" or "no", tostring(n) end
+				end
+				return "si", n .. "+ (límite 1000)"
 			end)
 
 			local lRed = fila(cRec, 3, "Red social")
@@ -11163,7 +11229,8 @@ do
 						.. "/games?accessFilter=Public&limit=50&sortOrder=Desc")
 					t = raw and type(raw.data) == "table" and raw.data or nil
 				end
-				if not t or #t == 0 then return "nd" end
+				if not t then return "nd" end
+				if #t == 0 then return "no", "Sin experiencias públicas" end
 				local mejor, visitas = nil, -1
 				for _, g in ipairs(t) do
 					local v = tonumber(g.placeVisits) or 0
@@ -11179,7 +11246,7 @@ do
 		end
 
 		-- ── 4) INFORME ─────────────────────────────────────────────────────
-		local cInf = tarjeta(2, "Informe",
+		local cInf = tarjeta(3, "Informe",
 			"Vuelca a texto todo lo que hay en esta pestaña, ya resuelto.")
 		local btn = Instance.new("TextButton", cInf)
 		btn.LayoutOrder = 2
@@ -11204,13 +11271,18 @@ do
 			local nm = res.nombres and res.nombres.datos
 			l[#l + 1] = "  nombres previos: "
 				.. (nm and ((#nm > 0) and table.concat(nm, ", ") or "ninguno") or "No disponible")
-			if res.badgesTotal then
+			l[#l + 1] = "  nombre visible: " .. tostring(data.DisplayName) .. " (" .. lCoin.Text .. ")"
+			if Shield.adv() then
+				-- Pendiente ≠ ausente: si la consulta sigue en vuelo se dice.
+				local function v(k) return res[k] and tostring(res[k].texto or "No disponible") or "Comprobando" end
 				l[#l + 1] = ""
 				l[#l + 1] = "RECOLECCION"
-				l[#l + 1] = "  badges: " .. tostring(res.badgesTotal.texto or "No disponible")
-				if res.topJuego then
-					l[#l + 1] = "  experiencia top: " .. tostring(res.topJuego.texto or "No disponible")
-				end
+				l[#l + 1] = "  badges: " .. v("badgesTotal")
+				l[#l + 1] = string.format("  red: %s amigos, %s seguidores, sigue a %s",
+					tostring(data.Friends or "?"), tostring(data.Followers or "?"), tostring(data.Following or "?"))
+				l[#l + 1] = "  experiencia top: " .. v("topJuego")
+				l[#l + 1] = "  creada: " .. tostring(data.Created or "No disponible")
+					.. " (" .. tostring(data.AccountAge or "?") .. ")"
 			end
 			clipboard(table.concat(l, "\n"))
 			statusLabel.Text = "Informe copiado."
@@ -12371,7 +12443,7 @@ do
         -- LOD (nivel de detalle): cerca = pill completa; lejos = círculo compacto.
         CIRCLE_DISTANCE   = 45,    -- a partir de esta distancia (studs) el tag se vuelve un círculo.
         CIRCLE_SIZE       = 46,    -- diámetro (px) del círculo lejano.
-        CIRCLE_BG_TRANSPARENCY = 0.04,  -- fondo del círculo (más bajo = más oscuro/sólido, tipo tag).
+        CIRCLE_BG_TRANSPARENCY = 0,  -- fondo del círculo (más bajo = más oscuro/sólido, tipo tag).
         CIRCLE_LOGO       = "NX",  -- texto del logo dentro del círculo (si no hay imagen).
         CIRCLE_LOGO_IMAGE = "",    -- se actualiza async cuando el icon loader termine
         GLOW_ALL          = false, -- (apagado) sin respiración: el tag se queda con su borde fijo
@@ -12382,8 +12454,8 @@ do
         TP_COOLDOWN       = 0.4,   -- segundos mínimos entre TPs (anti-spam / anti doble-click).
 
         -- Visuals  (fondo oscuro estilo "tag NX": casi negro y sólido)
-        PILL_BG               = Color3.fromRGB(8, 8, 14),
-        PILL_BG_TRANSPARENCY  = 0.02,
+        PILL_BG               = Color3.fromRGB(0, 0, 0),
+        PILL_BG_TRANSPARENCY  = 0,
         PILL_GRADIENT_TOP     = Color3.fromRGB(28, 28, 38),
         PILL_GRADIENT_BOTTOM  = Color3.fromRGB(4, 4, 6),
         USERNAME_COLOR        = Color3.fromRGB(255, 255, 255),
@@ -12401,7 +12473,7 @@ do
 
         CIRCLE_GLOW_BREATHE   = false,
         CIRCLE_LOGO_SPIN      = false,
-        CIRCLE_LOGO_PULSE     = true,
+        CIRCLE_LOGO_PULSE     = false,   -- contenido estático: el logo no late
         CIRCLE_ENTRANCE_SCALE = true,
     }
 
@@ -12483,17 +12555,21 @@ do
         if self._loaded and not force then
             return true
         end
-        local body = httpGet(CONFIG.TAGS_URL .. "?v=" .. tostring(os.time()))
-        if not body then
-            warn("[NX Head Tags] Could not download the tag database.")
-            return false
+        local decoded
+        local kit = _G.NXTagKit
+        -- Primera carga: reutiliza el tags.json que ya bajó el chip del perfil.
+        if not force and kit and kit.getLegacy then
+            local t = kit.getLegacy()
+            if type(t) == "table" and next(t) ~= nil then decoded = t end
         end
-        local ok, decoded = pcall(function()
-            return HttpService:JSONDecode(body)
-        end)
-        if not ok or type(decoded) ~= "table" then
-            warn("[NX Head Tags] Could not parse the tag JSON.")
-            return false
+        if not decoded then
+            -- NXJson: descarga + parseo + copia de respaldo si GitHub falla.
+            decoded = _G.NXJson(CONFIG.TAGS_URL .. "?v=" .. tostring(os.time()))
+            if type(decoded) ~= "table" then
+                warn("[NX Head Tags] Could not download the tag database.")
+                return false
+            end
+            if kit and kit.setLegacy then kit.setLegacy(decoded) end
         end
 
         local resolved = {}
@@ -12543,14 +12619,14 @@ do
     -- Gentle size breathing via UIScale.
     Animations.pulse = {
         update = function(ctx, t)
-            ctx.scale.Scale = 1 + 0.07 * math.sin(t * 4)
+            ctx.scale.Scale = 1 + 0.035 * math.sin(t * 3)
         end,
     }
 
     -- Vertical bob via the billboard's StudsOffset.
     Animations.bounce = {
         update = function(ctx, t)
-            local y = math.abs(math.sin(t * 3)) * 0.35
+            local y = (0.5 - 0.5 * math.cos(t * 2.2)) * 0.25   -- flotado suave, sin rebote
             ctx.billboard.StudsOffset = Vector3.new(0, CONFIG.STUDS_OFFSET_Y + y, 0)
         end,
     }
@@ -12940,9 +13016,9 @@ Animations.luxe = {
         pillCorner.Parent = pill
 
         local pillStroke = Instance.new("UIStroke")
-        pillStroke.Thickness       = 1.8
+        pillStroke.Thickness       = 1
         pillStroke.Color           = Color3.fromRGB(255, 255, 255)
-        pillStroke.Transparency    = 0.1
+        pillStroke.Transparency    = 0.5
         pillStroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
         pillStroke.Parent          = pill
 
@@ -12952,10 +13028,13 @@ Animations.luxe = {
         local pillGradient = nil
 
         local pillPad = Instance.new("UIPadding")
-        pillPad.PaddingLeft   = UDim.new(0, 10)
-        pillPad.PaddingRight  = UDim.new(0, 10)
-        pillPad.PaddingTop    = UDim.new(0, 5)
-        pillPad.PaddingBottom = UDim.new(0, 5)
+        pillPad.PaddingLeft   = UDim.new(0, 6)
+        pillPad.PaddingRight  = UDim.new(0, 14)
+        pillPad.PaddingTop    = UDim.new(0, 6)
+        pillPad.PaddingBottom = UDim.new(0, 6)
+        local pillMin = Instance.new("UISizeConstraint")
+        pillMin.MinSize = Vector2.new(132, 0)
+        pillMin.Parent  = pill
         pillPad.Parent        = pill
 
         local hlist = Instance.new("UIListLayout")
@@ -12963,48 +13042,39 @@ Animations.luxe = {
         hlist.VerticalAlignment   = Enum.VerticalAlignment.Center
         hlist.HorizontalAlignment = Enum.HorizontalAlignment.Left
         hlist.SortOrder           = Enum.SortOrder.LayoutOrder
-        hlist.Padding             = UDim.new(0, 8)
+        hlist.Padding             = UDim.new(0, 7)
         hlist.Parent              = pill
 
-        -- Icono: imagen personalizada (rbxassetid) si el JSON la trae; si no, emoji/texto.
-        local icon
-        if tag.iconImage and tag.iconImage ~= "" then
-            icon = Instance.new("ImageLabel")
-            icon.Name                   = "Icon"
-            icon.BackgroundTransparency = 1
-            icon.Image                  = tag.iconImage
-            icon.Size                   = UDim2.fromOffset(CONFIG.ICON_IMAGE_SIZE, CONFIG.ICON_IMAGE_SIZE)
-            icon.ScaleType              = Enum.ScaleType.Fit
-            icon.LayoutOrder            = 1
-            icon.Visible                = true
-            icon.Parent                 = pill
-            -- Si la imagen NO carga (asset no listo/inválido), ocultar el icono para
-            -- que NO deje espacio sobrante en la pill (UIListLayout ignora lo invisible).
-            do
-                local thisIcon = icon
-                task.spawn(function()
-                    local deadline = os.clock() + 4
-                    while os.clock() < deadline do
-                        local loaded = true
-                        pcall(function() loaded = thisIcon.IsLoaded end)
-                        if loaded then return end       -- cargó bien: se queda visible
-                        task.wait(0.25)
-                    end
-                    if thisIcon and thisIcon.Parent then thisIcon.Visible = false end
-                end)
-            end
-        else
-            icon = Instance.new("TextLabel")
-            icon.Name                   = "Icon"
-            icon.BackgroundTransparency = 1
-            icon.AutomaticSize          = Enum.AutomaticSize.XY
-            icon.Font                   = CONFIG.ICON_FONT
-            icon.Text                   = tag.icon
-            icon.TextSize               = CONFIG.ICON_TEXT_SIZE
-            icon.TextColor3             = Color3.fromRGB(255, 255, 255)
-            icon.LayoutOrder            = 1
-            icon.Visible                = (tag.icon ~= "")
-            icon.Parent                 = pill
+        -- Icono base: el MISMO icono "Username" del grid de Identidad
+        -- (_G.NXIcons.username). Se espera a que el asset esté listo.
+        local iconWell = Instance.new("Frame")
+        iconWell.Name                   = "IconWell"
+        iconWell.Size                   = UDim2.fromOffset(26, 26)
+        iconWell.BackgroundColor3       = Color3.fromRGB(255, 255, 255)
+        iconWell.BackgroundTransparency = 1
+        iconWell.LayoutOrder            = 1
+        iconWell.Parent                 = pill
+        Instance.new("UICorner", iconWell).CornerRadius = UDim.new(0, 6)
+        local icon = Instance.new("ImageLabel")
+        icon.Name                   = "Icon"
+        icon.BackgroundTransparency = 1
+        icon.AnchorPoint            = Vector2.new(0.5, 0.5)
+        icon.Position               = UDim2.fromScale(0.5, 0.5)
+        icon.Size                   = UDim2.fromOffset(26, 26)
+        icon.ResampleMode           = Enum.ResamplerMode.Default
+        icon.ScaleType              = Enum.ScaleType.Fit
+        icon.ImageColor3            = Color3.fromRGB(255, 255, 255)
+        icon.Image                  = (_G.NXIcons and _G.NXIcons.username) or ""
+        icon.Parent                 = iconWell
+        if icon.Image == "" then
+            task.spawn(function()
+                for _ = 1, 60 do
+                    if not icon.Parent then return end
+                    local a = _G.NXIcons and _G.NXIcons.username
+                    if a and a ~= "" then icon.Image = a; return end
+                    task.wait(0.25)
+                end
+            end)
         end
 
         local textCol = Instance.new("Frame")
@@ -13024,14 +13094,22 @@ Animations.luxe = {
         role.BackgroundTransparency = 1
         role.AutomaticSize        = Enum.AutomaticSize.XY
         role.Font                 = CONFIG.ROLE_FONT
-        role.Text                 = tag.tag
-        role.TextSize             = 16
+        -- Etiqueta = "NX " + rol real (OWNER -> NX OWNER; USERS/MEMBER -> NX USER).
+        do
+            local r = string.upper(tostring(tag.tag or ""))
+            if r == "" or r == "USERS" or r == "USER" or r == "MEMBER" or r == "INTEGRANTES" then r = "USER" end
+            if r:sub(1, 3) ~= "NX " then r = "NX " .. r end
+            role.Text = r
+        end
+        role.TextSize             = 12
+        role.TextTransparency     = 0
+        role.Font = CONFIG.ROLE_FONT   -- GothamBlack, la del tag original
         role.TextColor3           = Color3.fromRGB(255, 255, 255)
         role.LayoutOrder          = 1
         role.Parent               = textCol
 
         local roleStroke = Instance.new("UIStroke")
-        roleStroke.Thickness    = 1.2
+        roleStroke.Thickness    = 0.8
         roleStroke.Color        = Color3.fromRGB(0, 0, 0)
         roleStroke.Transparency = 0.2
         roleStroke.Parent       = role
@@ -13048,9 +13126,10 @@ Animations.luxe = {
             username.BackgroundTransparency = 1
             username.AutomaticSize        = Enum.AutomaticSize.XY
             username.Font                 = CONFIG.USERNAME_FONT
-            username.Text                 = player.DisplayName
+            username.Text                 = "@" .. player.Name
             username.TextSize             = 11
-            username.TextColor3           = Color3.fromRGB(180, 180, 190)
+            username.TextColor3           = Color3.fromRGB(150, 152, 160)
+            username.FontFace = Font.new("rbxasset://fonts/families/BuilderSans.json", Enum.FontWeight.Medium)
             username.LayoutOrder          = 2
             username.Parent               = textCol
 
@@ -13061,30 +13140,7 @@ Animations.luxe = {
             nameStroke.Parent       = username
         end
 
-        local nxBadge = Instance.new("ImageLabel")
-        nxBadge.Name = "NXBadge"
-        nxBadge.BackgroundTransparency = 1
-        nxBadge.Size = UDim2.fromOffset(18, 18)
-        nxBadge.ScaleType = Enum.ScaleType.Fit
-        nxBadge.ImageColor3 = Color3.fromRGB(255, 255, 255)
-        nxBadge.ImageTransparency = 0
-        nxBadge.LayoutOrder = 3
-        nxBadge.Parent = pill
-        if CONFIG.CIRCLE_LOGO_IMAGE and CONFIG.CIRCLE_LOGO_IMAGE ~= "" then
-            nxBadge.Image = CONFIG.CIRCLE_LOGO_IMAGE
-        else
-            task.spawn(function()
-                local tries = 0
-                while not (CONFIG.CIRCLE_LOGO_IMAGE and CONFIG.CIRCLE_LOGO_IMAGE ~= "") do
-                    tries = tries + 1
-                    if tries > 50 then return end
-                    task.wait(0.3)
-                end
-                if nxBadge and nxBadge.Parent then
-                    nxBadge.Image = CONFIG.CIRCLE_LOGO_IMAGE
-                end
-            end)
-        end
+        -- (Logo NX de la esquina inferior derecha de la pill: retirado.)
 
         ----------------------------------------------------------------------
         -- Círculo compacto (LOD): se muestra cuando estás LEJOS. Es un disco
@@ -13116,7 +13172,7 @@ Animations.luxe = {
         circleIcon = Instance.new("ImageLabel")
         circleIcon.Name = "CircleLogo"
         circleIcon.BackgroundTransparency = 1
-        circleIcon.Size = UDim2.fromScale(0.88, 0.88)
+        circleIcon.Size = UDim2.fromOffset(CONFIG.CIRCLE_SIZE * 0.88, CONFIG.CIRCLE_SIZE * 0.88)  -- fijo: el squash no lo deforma
         circleIcon.Position = UDim2.fromScale(0.5, 0.5)
         circleIcon.AnchorPoint = Vector2.new(0.5, 0.5)
         circleIcon.ScaleType = Enum.ScaleType.Fit
@@ -13128,7 +13184,7 @@ Animations.luxe = {
         local circleFallback = Instance.new("TextLabel")
         circleFallback.Name = "CircleFallback"
         circleFallback.BackgroundTransparency = 1
-        circleFallback.Size                   = UDim2.fromScale(0.82, 0.82)
+        circleFallback.Size                   = UDim2.fromOffset(CONFIG.CIRCLE_SIZE * 0.82, CONFIG.CIRCLE_SIZE * 0.82)
         circleFallback.Position               = UDim2.fromScale(0.5, 0.5)
         circleFallback.AnchorPoint            = Vector2.new(0.5, 0.5)
         circleFallback.Font                   = Enum.Font.GothamBlack
@@ -13277,7 +13333,7 @@ Animations.luxe = {
             ctx.billboard.Enabled = true
             ctx.adornee = head
             if ctx.username then
-                ctx.username.Text = player.DisplayName
+                ctx.username.Text = "@" .. player.Name
             end
             return
         end
@@ -13370,18 +13426,34 @@ Animations.luxe = {
 
     local function setLOD(ctx, far)
         ctx.transitioning = true
-        if not NXHeadTags._anim then
+        if not NXHeadTags._anim or (ctx.elapsed or 0) < 0.25 then
+            if ctx._morph then ctx._morph.Visible = false end
+            ctx._lodGen = (ctx._lodGen or 0) + 1
+            if ctx._lodTw then for _, x in ipairs(ctx._lodTw) do x:Cancel() end end
             if far then
                 ctx.circle.Visible = true
                 ctx.circleScale.Scale = 1
                 ctx.circle.BackgroundTransparency = CONFIG.CIRCLE_BG_TRANSPARENCY
                 if ctx.circleGlow then ctx.circleGlow.Transparency = 0.15 end
-                if ctx.circleIcon then ctx.circleIcon.Rotation = 0 end
+                if ctx.circleIcon then
+                    ctx.circleIcon.Rotation = 0
+                    if ctx.circleIcon:IsA("ImageLabel") then ctx.circleIcon.ImageTransparency = 0 end
+                end
                 ctx.pillScale.Scale = 0
                 if ctx.container then ctx.container.Visible = false end
             else
                 ctx.container.Visible = true
                 ctx.pillScale.Scale = 1
+                ctx.pill.BackgroundTransparency = 0
+                if ctx.stroke then ctx.stroke.Transparency = 0.5 end
+                for _, lb in ipairs({ ctx.role, ctx.username }) do
+                    if lb then
+                        lb.TextTransparency = 0
+                        local st = lb:FindFirstChildOfClass("UIStroke")
+                        if st then st.Transparency = (lb == ctx.role) and 0.2 or 0.3 end
+                    end
+                end
+                if ctx.icon and ctx.icon:IsA("ImageLabel") then ctx.icon.ImageTransparency = 0 end
                 ctx.circle.BackgroundTransparency = 1
                 if ctx.circleGlow then ctx.circleGlow.Transparency = 1 end
                 ctx.circleScale.Scale = 0
@@ -13390,50 +13462,114 @@ Animations.luxe = {
             ctx.transitioning = false
             return
         end
+        -- MORPH DE FORMA: solo cambia el CONTENEDOR. Una capa "morph" (mismo
+        -- negro y borde) interpola tamaño y radio entre círculo y pill. El
+        -- contenido de la pill NUNCA se escala ni se mueve: ya está en su sitio
+        -- final y solo aparece/desaparece por opacidad.
+        ctx._lodGen = (ctx._lodGen or 0) + 1
+        local gen = ctx._lodGen
+        if ctx._lodTw then for _, x in ipairs(ctx._lodTw) do x:Cancel() end end
+        ctx._lodTw = {}
+        local function tw(obj, info, props)
+            local x = TweenService:Create(obj, info, props); x:Play()
+            table.insert(ctx._lodTw, x); return x
+        end
+        local S = CONFIG.CIRCLE_SIZE
+        local SHAPE = TweenInfo.new(0.24, Enum.EasingStyle.Quart, Enum.EasingDirection.Out)   -- solo el contenedor
+        local FADE  = TweenInfo.new(0.16, Enum.EasingStyle.Sine,  Enum.EasingDirection.Out)
+
+        -- Capa morph (se crea una vez por tag).
+        local m = ctx._morph
+        if not m then
+            m = Instance.new("Frame")
+            m.Name = "Morph"; m.AnchorPoint = Vector2.new(0.5, 0.5)
+            m.Position = UDim2.fromScale(0.5, 0.5)
+            m.BackgroundColor3 = CONFIG.PILL_BG; m.BackgroundTransparency = 0
+            m.BorderSizePixel = 0; m.Visible = false; m.ZIndex = 0
+            local c = Instance.new("UICorner", m); c.Name = "C"
+            local k = Instance.new("UIStroke", m)
+            k.Color = Color3.fromRGB(255, 255, 255); k.Thickness = 1; k.Transparency = 0.5
+            m.Parent = ctx.billboard
+            ctx._morph = m
+        end
+        local mc = m:FindFirstChild("C")
+        local midSize, midRad = nil, nil
+        if m.Visible then midSize, midRad = m.Size, mc.CornerRadius end
+
+        -- Opacidad del contenido de la pill (texto + sus contornos + icono).
+        local function contenido(alpha, info)
+            local function set(o, prop, base)
+                local v = base + (1 - base) * alpha
+                if info then tw(o, info, { [prop] = v }) else o[prop] = v end
+            end
+            for _, lb in ipairs({ ctx.role, ctx.username }) do
+                if lb then
+                    set(lb, "TextTransparency", 0)
+                    local st = lb:FindFirstChildOfClass("UIStroke")
+                    if st then set(st, "Transparency", (lb == ctx.role) and 0.2 or 0.3) end
+                end
+            end
+            if ctx.icon and ctx.icon:IsA("ImageLabel") then set(ctx.icon, "ImageTransparency", 0) end
+        end
+        local function pillFondo(on)
+            ctx.pill.BackgroundTransparency = on and 0 or 1
+            if ctx.stroke then ctx.stroke.Transparency = on and 0.5 or 1 end
+        end
+        local function circuloOn(on)
+            ctx.circle.Visible = on
+            ctx.circleScale.Scale = 1
+            ctx.circle.BackgroundTransparency = on and CONFIG.CIRCLE_BG_TRANSPARENCY or 1
+            if ctx.circleGlow then ctx.circleGlow.Transparency = on and 0.15 or 1 end
+            if ctx.circleIcon then
+                ctx.circleIcon.Rotation = 0
+                if ctx.circleIcon:IsA("ImageLabel") then ctx.circleIcon.ImageTransparency = on and 0 or 1 end
+            end
+        end
+        local function fin()
+            if ctx._lodGen ~= gen then return end
+            m.Visible = false
+            ctx.transitioning = false
+        end
+
+        ctx.container.Visible = true
+        -- Tamaño real de la pill: se lee cuando está a escala 1 y se cachea
+        -- (a escala 0 AbsoluteSize da 0 y el morph iría a un tamaño falso).
+        local P = ctx.pill.AbsoluteSize
+        if P.X >= 2 and ctx.pillScale.Scale == 1 and not ctx.isFar then ctx._pillSize = P end
+        if far and P.X >= 2 then ctx._pillSize = P end
+        P = ctx._pillSize or ((P.X >= 2) and P) or Vector2.new(150, 40)
+        local pillSize = UDim2.fromOffset(P.X, P.Y)
+        local circSize = UDim2.fromOffset(S, S)
+
         if far then
-            local shrink = TweenService:Create(ctx.pillScale, LOD_SHRINK, { Scale = 0.0 })
-            shrink:Play()
-            shrink.Completed:Once(function()
-                if ctx.container then ctx.container.Visible = false end
-                ctx.circle.Visible = true
-                ctx.circleScale.Scale = 0.0
-                ctx.circle.BackgroundTransparency = 1
-                if ctx.circleGlow then ctx.circleGlow.Transparency = 1 end
-                if ctx.circleIcon then
-                    ctx.circleIcon.Rotation = -45
-                    if ctx.circleIcon:IsA("ImageLabel") then
-                        ctx.circleIcon.ImageTransparency = 1
-                    end
-                end
-                TweenService:Create(ctx.circleScale, LOD_POP, { Scale = 1 }):Play()
-                TweenService:Create(ctx.circle, LOD_FADE,
-                    { BackgroundTransparency = CONFIG.CIRCLE_BG_TRANSPARENCY }):Play()
-                if ctx.circleGlow then
-                    TweenService:Create(ctx.circleGlow, LOD_FADE, { Transparency = 0.15 }):Play()
-                end
-                if ctx.circleIcon then
-                    TweenService:Create(ctx.circleIcon, LOD_SPIN, { Rotation = 0 }):Play()
-                    if ctx.circleIcon:IsA("ImageLabel") then
-                        TweenService:Create(ctx.circleIcon,
-                            TweenInfo.new(0.4, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
-                            { ImageTransparency = 0 }):Play()
-                    end
-                end
-                task.delay(0.55, function() ctx.transitioning = false end)
+            -- pill -> círculo: el contenido se apaga rápido, la forma se contrae.
+            ctx.pillScale.Scale = 1
+            pillFondo(false)
+            m.Size = midSize or pillSize; mc.CornerRadius = midRad or UDim.new(0, 7); m.Visible = true
+            contenido(1)   -- contenido: corte instantáneo, sin fundido
+            tw(m, SHAPE, { Size = circSize })
+            tw(mc, SHAPE, { CornerRadius = UDim.new(0, S / 2) })
+            task.delay(0.24, function()
+                if ctx._lodGen ~= gen then return end
+                ctx.pillScale.Scale = 0
+                circuloOn(true)
+                fin()
             end)
         else
-            local shrink = TweenService:Create(ctx.circleScale, LOD_SHRINK, { Scale = 0.0 })
-            if ctx.circleGlow then
-                TweenService:Create(ctx.circleGlow, LOD_FADE, { Transparency = 1 }):Play()
-            end
-            TweenService:Create(ctx.circle, LOD_FADE, { BackgroundTransparency = 1 }):Play()
-            shrink:Play()
-            shrink.Completed:Once(function()
-                if ctx.circle then ctx.circle.Visible = false end
-                ctx.container.Visible = true
-                ctx.pillScale.Scale = 0.0
-                TweenService:Create(ctx.pillScale, LOD_POP, { Scale = 1 }):Play()
-                task.delay(0.55, function() ctx.transitioning = false end)
+            -- círculo -> pill: la forma se expande; el contenido, ya colocado,
+            -- solo aparece por opacidad al final.
+            circuloOn(false)
+            pillFondo(false)
+            contenido(1)
+            ctx.pillScale.Scale = 1
+            m.Size = midSize or circSize; mc.CornerRadius = midRad or UDim.new(0, S / 2); m.Visible = true
+            tw(m, SHAPE, { Size = pillSize })
+            tw(mc, SHAPE, { CornerRadius = UDim.new(0, 7) })
+            task.delay(0.24, function()
+                if ctx._lodGen ~= gen then return end
+                contenido(0)   -- aparece de una vez, ya en su sitio
+                pillFondo(true)
+                fin()
             end)
         end
     end
@@ -13446,9 +13582,8 @@ Animations.luxe = {
     local function startLoop()
         if renderConn then return end
         renderConn = RunService.RenderStepped:Connect(function(dt)
-            tagFrameSkip = tagFrameSkip + 1
-            if tagFrameSkip < 3 then return end
-            tagFrameSkip = 0
+            -- Cada frame (antes 1 de cada 3 => saltos). dt/3 conserva la velocidad percibida.
+            dt = dt / 3
             local cam = workspace.CurrentCamera
             local camPos = cam and cam.CFrame.Position
             for _, ctx in pairs(TagManager.active) do
@@ -13489,6 +13624,24 @@ Animations.luxe = {
                         end
                     end
 
+                    if not ctx._pillSize and not ctx.isFar and not ctx.transitioning and ctx.pill then
+                        local P = ctx.pill.AbsoluteSize
+                        if P.X >= 2 then ctx._pillSize = P end
+                    end
+
+                    if ctx._squashAt and ctx.circle then
+                        local st = os.clock() - ctx._squashAt
+                        local S = CONFIG.CIRCLE_SIZE
+                        if st >= 0.55 or ctx._lodGen and not ctx.isFar then
+                            ctx._squashAt = nil
+                            ctx.circle.Size = UDim2.fromOffset(S, S)
+                        else
+                            -- muelle crítico-bajo: 1er golpe marcado (~16%), 2º rebote corto, asienta firme
+                            local d = 0.14 * math.exp(-7 * st) * math.sin(st * 16 + 0.9)
+                            ctx.circle.Size = UDim2.fromOffset(S * (1 + d), S * (1 - d * 0.85))
+                        end
+                    end
+
                     -- GLOW para todos: halo que late (independiente de la animación del rol).
                     -- Se pausa durante la transición de LOD para no pelear con el fade.
                     if CONFIG.GLOW_ALL and not ctx.transitioning and NXHeadTags._anim then
@@ -13513,8 +13666,22 @@ Animations.luxe = {
                     end
 
                     -- Animación premium por-rol (solo cuando se ve la pill, no el círculo).
-                    if (not ctx.isFar) and ctx.anim and ctx.anim.update and NXHeadTags._anim then
+                    -- Formato horizontal ESTÁTICO: sin animaciones internas (nada
+                    -- de escala/posición/color sobre el texto). Bloque desactivado.
+                    if false and (not ctx.isFar) and ctx.anim and ctx.anim.update and NXHeadTags._anim then
                         pcall(ctx.anim.update, ctx, ctx.elapsed)
+                        -- Borde secundario: conserva el pulso de la animación
+                        -- pero a ~40% de grosor y más translúcido (no compite).
+                        local sk = ctx.stroke
+                        if sk then
+                            sk.Thickness    = 0.9 + (sk.Thickness - 1) * 0.35
+                            sk.Transparency = 0.45 + math.clamp(sk.Transparency, 0, 1) * 0.5
+                        end
+                        -- Fondo negro puro fijo: las animaciones no lo aclaran.
+                        if ctx.pill and not ctx.transitioning then
+                            ctx.pill.BackgroundColor3 = CONFIG.PILL_BG
+                            ctx.pill.BackgroundTransparency = 0
+                        end
                     end
                 end
             end
@@ -13586,6 +13753,10 @@ Animations.luxe = {
             unhookPlayer(player)
         end
         TagManager:clearAll()
+    end
+
+    function NXHeadTags.Redraw()
+        pcall(function() TagManager:refreshAll() end)
     end
 
     function NXHeadTags.Refresh()
