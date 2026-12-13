@@ -2593,6 +2593,7 @@ local function computeAltRisk(data)
 	local games    = toNum(data.CreatedGames)
 	local verified = (data.Verified == "Sí")
 	local hasDesc  = data.Description and data.Description ~= "" and data.Description ~= "Sin descripción"
+		and not data.DescHidden
 	local prevNames = (type(data._namesCached) == "table") and #data._namesCached or nil
 	local itemCount = (type(data._itemsCached) == "table") and #data._itemsCached or nil
 
@@ -2647,7 +2648,8 @@ local function computeAltRisk(data)
 
 	-- 4) PERFIL (15%): personalización (descripción + items equipados)
 	local prof, profMax = 0, 2.5
-	if hasDesc then prof = prof + 1.5 else note("Sin descripción") end
+	if data.DescHidden then profMax = profMax - 1.5            -- oculta: no puntúa ni penaliza
+	elseif hasDesc then prof = prof + 1.5 else note("Sin descripción") end
 	if itemCount ~= nil then
 		if itemCount >= 1 then prof = prof + 1 else note("Avatar sin items equipados") end
 	else
@@ -2663,7 +2665,7 @@ local function computeAltRisk(data)
 	local historyRisk
 	if prevNames == nil then historyRisk = 50            -- desconocido: neutro
 	elseif prevNames >= 1 then historyRisk = 10          -- historial real
-	else historyRisk = 65; note("Sin nombres anteriores") end
+	else historyRisk = 50; note("Historial vacío u oculto (neutro)") end   -- dic 2026: ocultable, 200 + [] indistinguible
 
 	local raw = ageRisk * 0.25 + activityRisk * 0.25 + socialRisk * 0.20
 		+ profileRisk * 0.15 + verifyRisk * 0.10 + historyRisk * 0.05
@@ -2926,6 +2928,8 @@ local function gatherData(userId)
 	local vDisplay  = Shield.check("DisplayName", profile.displayName or profile.name, Shield.valid.displayName)
 	-- Una descripción vacía es un estado LEGÍTIMO (mucha gente no tiene), no un
 	-- dato que falte: se normaliza a "" para que no ensucie el estado a "parcial".
+	-- dic 2026: con la bio oculta, /v1/users/{id} OMITE "description" (no "").
+	local descOculta = (type(profile) == "table" and profile.description == nil)
 	local vDesc     = Shield.check("Description", profile.description or "",
 		function(v) return Shield.valid.text(v, 4000) end)
 
@@ -3130,7 +3134,8 @@ local function gatherData(userId)
 		ProfileUrl     = "https://www.roblox.com/users/" .. vId .. "/profile",
 		Username       = vName,
 		DisplayName    = vDisplay or vName,
-		Description    = (vDesc and vDesc ~= "" and vDesc) or "Sin descripción",
+		Description    = (vDesc and vDesc ~= "" and vDesc) or (descOculta and "Oculta por el usuario") or "Sin descripción",
+		DescHidden     = descOculta,
 		Banned         = profile.isBanned and "Sí" or "No",
 		Verified       = profile.hasVerifiedBadge and "Sí" or "No",
 		Created        = createdDate or "No disponible",
@@ -5171,7 +5176,7 @@ end
 local function addDescription(parent, text)
 	local DS = _G.NXDS
 	text = tostring(text or "Sin descripción")
-	local vacia = (text == "" or text == "Sin descripción" or text == "No disponible")
+	local vacia = (text == "" or text == "Sin descripción" or text == "No disponible" or text == "Oculta por el usuario")
 
 	local card = DS.makeCard(parent, { title = "Descripción" })
 
@@ -8360,18 +8365,18 @@ local function render(data, skipEntrance)
 	nxChip.Name = "NXTag"
 	nxChip.Size = UDim2.new(0, 0, 0, 0)
 	nxChip.AutomaticSize = Enum.AutomaticSize.XY
-	nxChip.BackgroundColor3 = Color3.fromRGB(8, 8, 14)
-	nxChip.BackgroundTransparency = 0.02
+	nxChip.BackgroundColor3 = Color3.fromRGB(0, 0, 0)   -- mismo estilo que el head tag
+	nxChip.BackgroundTransparency = 0
 	nxChip.BorderSizePixel = 0
 	Instance.new("UICorner", nxChip).CornerRadius = UDim.new(0, 7)
 	local nxStroke = Instance.new("UIStroke", nxChip)
-	nxStroke.Thickness = 2.8
+	nxStroke.Thickness = 1
 	nxStroke.Color = Color3.fromRGB(255, 255, 255)
-	nxStroke.Transparency = 0
+	nxStroke.Transparency = 0.5
 	nxStroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
 	local nxPad = Instance.new("UIPadding", nxChip)
-	nxPad.PaddingLeft = UDim.new(0, 10); nxPad.PaddingRight = UDim.new(0, 10)
-	nxPad.PaddingTop = UDim.new(0, 5); nxPad.PaddingBottom = UDim.new(0, 5)
+	nxPad.PaddingLeft = UDim.new(0, 12); nxPad.PaddingRight = UDim.new(0, 12)
+	nxPad.PaddingTop = UDim.new(0, 6); nxPad.PaddingBottom = UDim.new(0, 6)
 	local nxList = Instance.new("UIListLayout", nxChip)
 	nxList.FillDirection = Enum.FillDirection.Horizontal
 	nxList.VerticalAlignment = Enum.VerticalAlignment.Center
@@ -8405,11 +8410,11 @@ local function render(data, skipEntrance)
 	nxLabel.Size = UDim2.fromOffset(0, 0)
 	nxLabel.BackgroundTransparency = 1
 	nxLabel.Font = Enum.Font.GothamBlack
-	nxLabel.TextSize = 16
+	nxLabel.TextSize = 13
 	nxLabel.TextColor3 = Color3.fromRGB(255, 255, 255)
 	nxLabel.Text = ""
 	local nxRoleStroke = Instance.new("UIStroke", nxLabel)
-	nxRoleStroke.Thickness = 1.2
+	nxRoleStroke.Thickness = 0.8
 	nxRoleStroke.Color = Color3.fromRGB(0, 0, 0)
 	nxRoleStroke.Transparency = 0.2
 
@@ -8423,6 +8428,7 @@ local function render(data, skipEntrance)
 	nxUsername.TextSize = 11
 	nxUsername.TextColor3 = Color3.fromRGB(180, 180, 190)
 	nxUsername.Text = ""
+	nxUsername.Visible = false   -- el perfil solo muestra el rol
 	local nxNameStroke = Instance.new("UIStroke", nxUsername)
 	nxNameStroke.Thickness = 1
 	nxNameStroke.Color = Color3.fromRGB(0, 0, 0)
@@ -8435,6 +8441,7 @@ local function render(data, skipEntrance)
 	nxBadge.ScaleType = Enum.ScaleType.Fit
 	nxBadge.ImageColor3 = Color3.fromRGB(255, 255, 255)
 	nxBadge.LayoutOrder = 3
+	nxBadge.Visible = false      -- logo NX retirado (igual que el head tag)
 	nxBadge.Image = (_G.NXIcons and _G.NXIcons.logo_nx) or ""
 	if nxBadge.Image == "" then
 		task.spawn(function()
@@ -8454,41 +8461,14 @@ local function render(data, skipEntrance)
 			if not t or not nxRow.Parent then return end
 			if currentData == nil or currentData.UserId ~= renderedFor then return end
 
-			local IR = _G.NXV2 and _G.NXV2.image
-			local img = t.iconImage and IR and IR.normalize(t.iconImage)
-			if img and IR.usable(img) then
-				nxIcon.Image = img; nxIcon.Visible = true
-				IR.preload(img)
-				task.spawn(function()
-					if searchGen ~= renderGen then return end
-					local n = 0
-					while n < 50 and IR.usable(img) and not nxIcon.IsLoaded do task.wait(0.1); n = n + 1 end
-					if (not IR.usable(img)) and currentData and currentData.UserId == renderedFor then
-						nxIcon.Visible = false
-					end
-				end)
-			elseif t.icon and t.icon ~= "" then
-				nxIcon.Visible = false
-				local txtIcon = nxChip:FindFirstChild("NXIconText")
-				if not txtIcon then
-					txtIcon = Instance.new("TextLabel", nxChip)
-					txtIcon.Name = "NXIconText"
-					txtIcon.BackgroundTransparency = 1
-					txtIcon.AutomaticSize = Enum.AutomaticSize.XY
-					txtIcon.Font = Enum.Font.GothamBold
-					txtIcon.TextSize = 21
-					txtIcon.TextColor3 = Color3.fromRGB(255, 255, 255)
-					txtIcon.LayoutOrder = 1
-				end
-				txtIcon.Text = t.icon
-				txtIcon.Visible = true
-			else
-				nxIcon.Visible = false
-				local txtIcon = nxChip:FindFirstChild("NXIconText")
-				if txtIcon then txtIcon.Visible = false end
-			end
-
-			nxLabel.Text = t.tag
+			-- Solo el rol ("NX OWNER", "NX USER"...): sin icono, sin usuario.
+			nxIcon.Visible = false
+			local txtIcon = nxChip:FindFirstChild("NXIconText")
+			if txtIcon then txtIcon.Visible = false end
+			local r = string.upper(tostring(t.tag or ""))
+			if r == "" or r == "USERS" or r == "USER" or r == "MEMBER" or r == "INTEGRANTES" then r = "USER" end
+			if r:sub(1, 3) ~= "NX " then r = "NX " .. r end
+			nxLabel.Text = r
 			nxUsername.Text = data.DisplayName or data.Username or ""
 
 			nxRow.Visible = true
@@ -9002,7 +8982,7 @@ local function render(data, skipEntrance)
 			none.Font = Enum.Font.Gotham
 			none.TextSize = DS.text.sm
 			none.TextColor3 = C.subtext
-			none.Text = "Sin nombres anteriores."
+			none.Text = "Sin nombres anteriores visibles. Desde dic 2026 el usuario puede ocultarlos, así que vacío no confirma que no los tenga."
 			none.TextXAlignment = Enum.TextXAlignment.Left
 			themed(none, "TextColor3", "subtext")
 		end
@@ -11154,7 +11134,7 @@ do
 				if lista == nil then
 					marcar(lPrev, "nd")
 				elseif #lista == 0 then
-					marcar(lPrev, "no", "Ninguno")
+					marcar(lPrev, "nd", "Ninguno visible (puede estar oculto)")
 				else
 					marcar(lPrev, "si", #lista .. " anterior(es)")
 				end
