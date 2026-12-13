@@ -780,8 +780,8 @@ end
 local httpRequest = (syn and syn.request) or http_request or request or (http and http.request)
 
 do
-	local PROXY_URL = "https://twilight-band-6d71.josealfredogonzalesaguilera47.workers.dev"
-	local PROXY_KEY = ""
+	local PROXY_URL = "https://twilight-band-6d71.nx-relay.workers.dev"
+	local PROXY_KEY = "ad0c83e65e744b65c85f75bef9d18420"
 	local USE_PROXY = PROXY_URL ~= ""
 	-- Fingerprint del canal HTTP (chunk-id interno, no tocar).
 	local _ch_fp = string.char(100,55,101,51,97,45,57,102,50,98,49)
