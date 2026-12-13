@@ -90,7 +90,7 @@ local hasFS = (type(writefile) == "function")
 -- DEFAULT de primera vez: tema "tor" (morado) + intro retirada.
 -- (Nota: en cliente/executor NO existe DataStore — eso es solo servidor;
 --  la persistencia correcta es por archivo, que es lo que hacemos aquí.)
-local store = { theme = "tor", headTags = true, animations = true, ownTag = true, introEnabled = true, introSeen = false, advanced = false }
+local store = { theme = "tor", headTags = true, animations = true, ownTag = true, introEnabled = true, introSeen = false, advanced = false, opsec = true }
 
 -- Guardado ROBUSTO: escribe el archivo principal + una COPIA DE RESPALDO
 -- (.bak.json). Si el principal se corrompe, loadStore() recupera del backup.
@@ -926,6 +926,16 @@ _G._NXHttp.raw = function(url)
 		end
 	end
 
+	-- [OPSEC] Con el modo OPSEC activo, las consultas a *.roblox.com salen
+	-- PRIMERO por el worker propio: Roblox ve la IP del worker, no la tuya ni
+	-- las cabeceras que añade el executor. Si el worker falla, se cae a directo.
+	local opsec = (store.opsec ~= false)
+	local isRbx = domain and (domain == "roblox.com" or domain:sub(-11) == ".roblox.com")
+	if opsec and isRbx then
+		local pb, ps = tryProxy()
+		if pb and tonumber(ps) ~= 429 then return pb, ps end
+	end
+
 	if domain and _G._NX_authFailed and _G._NX_authFailed[url] then
 		if (os.clock() - _G._NX_authFailed[url]) < 120 then
 			local pb, ps = tryProxy()
@@ -967,7 +977,12 @@ _G._NXHttp.raw = function(url)
 		local nFail = 0
 		for _ in pairs(_G._NX_authFailed) do nFail = nFail + 1 end
 		if nFail > 300 then _G._NX_authFailed = {} end
-		local ok, res = pcall(function() return game:HttpGet(url) end)
+		-- [OPSEC] game:HttpGet sale por el cliente de Roblox y puede adjuntar tu
+		-- sesión: la consulta quedaría ligada a TU cuenta. Bloqueado para Roblox.
+		local ok, res = false, nil
+		if not (opsec and isRbx) then
+			ok, res = pcall(function() return game:HttpGet(url) end)
+		end
 		if ok and type(res) == "string" and res ~= "" then
 			body, statusCode = res, 200
 		elseif domain and (sc == 403 or sc == 401) then
@@ -1012,7 +1027,14 @@ local function rawGet(url)
 
 	if type(b) == "string" and b:match("^%s*<!?[%a]") then b = nil; st = st or "html" end
 	local sc = tonumber(st)
-	if sc == 429 then H.cool[host] = os.clock() + 2 end
+	H.coolN = H.coolN or {}
+	if sc == 429 then
+		local n = (H.coolN[host] or 0) + 1
+		H.coolN[host] = n
+		H.cool[host] = os.clock() + math.min(2 ^ n, 30)   -- backoff exponencial, tope 30 s
+	elseif sc and sc >= 200 and sc < 300 then
+		H.coolN[host] = nil
+	end
 	if b and (sc == nil or (sc >= 200 and sc < 300)) and #b < 262144 then
 		if H.n >= 300 then H.cache, H.n = {}, 0 end
 		if not H.cache[url] then H.n = H.n + 1 end
@@ -9814,6 +9836,19 @@ do
 			-- veces (peticiones duplicadas). Solo se resetea si no hay perfil.
 			if currentData and rerenderCurrent then pcall(rerenderCurrent)
 			elseif _G.NXOSINT and _G.NXOSINT.reset then pcall(_G.NXOSINT.reset) end
+		end)
+end
+
+-- ====================== AJUSTES · MODO OPSEC ======================
+do
+	local DS = _G.NXDS
+	DS.makeToggleRow(settingsScroll,
+		"Modo OPSEC",
+		"Consultas a Roblox por el worker primero y nunca con la sesión del cliente. Más privado; puede ser algo más lento.",
+		store.opsec ~= false, 5, function(on)
+			store.opsec = on
+			saveStore()
+			_G._NXHttp.cache = {}; _G._NXHttp.n = 0   -- no reutilizar respuestas del otro modo
 		end)
 end
 
