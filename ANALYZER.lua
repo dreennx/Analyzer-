@@ -90,7 +90,7 @@ local hasFS = (type(writefile) == "function")
 -- DEFAULT de primera vez: tema "tor" (morado) + intro retirada.
 -- (Nota: en cliente/executor NO existe DataStore — eso es solo servidor;
 --  la persistencia correcta es por archivo, que es lo que hacemos aquí.)
-local store = { theme = "tor", headTags = true, animations = true, ownTag = true, introEnabled = true, introSeen = false, advanced = false, opsec = true }
+local store = { theme = "arctic", headTags = true, animations = true, ownTag = true, introEnabled = true, introSeen = false, advanced = false, opsec = true }
 
 -- Guardado ROBUSTO: escribe el archivo principal + una COPIA DE RESPALDO
 -- (.bak.json). Si el principal se corrompe, loadStore() recupera del backup.
@@ -270,12 +270,75 @@ local function applyTheme(name)
 	for k, v in pairs(t) do C[k] = v end
 	C._glow = t._glow or false
 end
+-- ====================== COLECCION DE PALETAS ======================
+-- Se derivan los roles secundarios desde 5 colores base para no inflar THEMES.
+-- Formato: { key, label, bg, card, accent, text, subtext, good, warn, bad }
+do
+	local function hx(h)
+		return Color3.fromRGB(tonumber(h:sub(1,2),16), tonumber(h:sub(3,4),16), tonumber(h:sub(5,6),16))
+	end
+	local P = {
+		{"absolutely","Absolutely","141416","1f1f23","e8c47c","ecebe8","8d8c88"},
+		{"ayu","Ayu","0b0e14","151a24","e6b450","bfbdb6","6c7380","aad94c","ffb454","f07178"},
+		{"catppuccin","Catppuccin","1e1e2e","2a2b3c","cba6f7","cdd6f4","a6adc8","a6e3a1","f9e2af","f38ba8"},
+		{"dracula","Dracula","282a36","343746","bd93f9","f8f8f2","8b95c4","50fa7b","f1fa8c","ff5555"},
+		{"everforest","Everforest","2d353b","343f44","a7c080","d3c6aa","9aa69b","a7c080","dbbc7f","e67e80"},
+		{"github","GitHub","0d1117","161b22","2f81f7","e6edf3","7d8590","3fb950","d29922","f85149"},
+		{"gruvbox","Gruvbox","282828","3c3836","fabd2f","ebdbb2","a89984","b8bb26","fe8019","fb4934"},
+		{"linear","Linear","08090a","151618","5e6ad2","f7f8f8","8a8f98"},
+		{"lobster","Lobster","1a1212","281b1b","ff5a4e","f2e6e4","a08884"},
+		{"material","Material","0f111a","1a1c27","80cbc4","c3cee3","717cb4","c3e88d","ffcb6b","f07178"},
+		{"matrix","Matrix","020a02","0b170b","00ff41","c8ffc8","4f8f4f","00ff41","d7ff3a","ff4d4d"},
+		{"monokai","Monokai","272822","34352f","f92672","f8f8f2","9a9580","a6e22e","e6db74","fd5ff0"},
+		{"nightowl","Night Owl","011627","0b2942","82aaff","d6deeb","7a8c99","addb67","ecc48d","ef5350"},
+		{"nord","Nord","2e3440","3b4252","88c0d0","eceff4","9aa3b5","a3be8c","ebcb8b","d0737c"},
+		{"notion","Notion","191919","252525","2383e2","e6e6e5","9b9b9b"},
+		{"og","OG","1b1d23","272a33","00a2ff","eef0f3","8c93a1"},
+		{"one","One","282c34","31353f","61afef","d0d5de","8f95a0","98c379","e5c07b","e06c75"},
+		{"oscurange","Oscurange","0d0d0d","1a1a1a","ff8c42","e8e2dc","8a817a"},
+		{"raycast","Raycast","0c0c0c","1c1c1c","ff6363","f0f0f0","8e8e8e"},
+		{"rosepine","Rose Pine","191724","26233a","c4a7e7","e0def4","908caa","9ccfd8","f6c177","eb6f92"},
+		{"sentry","Sentry","181225","241a36","7553ff","ebe6ef","9386a0"},
+		{"solarized","Solarized","002b36","073642","268bd2","d5dcd6","7f949b","859900","b58900","e5534f"},
+		{"temple","Temple","15130f","221e17","d4a95a","eee3cf","9a8d78"},
+		{"tokyonight","Tokyo Night","1a1b26","24283b","7aa2f7","c0caf5","787c99","9ece6a","e0af68","f7768e"},
+		{"vercel","Vercel","000000","111111","ededed","ededed","8f8f8f"},
+		{"vscodeplus","VS Code Plus","1e1e1e","262627","007acc","d4d4d4","8c8c8c","89d185","cca700","f14c4c"},
+		{"xcode","Xcode","1f1f24","292a30","fc5fa3","dfdfe0","7f8c98","67b7a4","d0bf69","fc6a5d"},
+	}
+	local order = {}
+	for _, e in ipairs(P) do
+		local bg, card, acc, tx, sub = hx(e[3]), hx(e[4]), hx(e[5]), hx(e[6]), hx(e[7])
+		-- onAccent: el que mas contraste tenga contra el acento (fondo o blanco).
+		local function rl(c)
+			local function f(v) return v <= 0.03928 and v/12.92 or ((v+0.055)/1.055)^2.4 end
+			return 0.2126*f(c.R) + 0.7152*f(c.G) + 0.0722*f(c.B)
+		end
+		local la, lb = rl(acc), rl(bg)
+		local useBg = (la + 0.05)/(lb + 0.05) > 1.05/(la + 0.05)
+		THEMES[e[1]] = {
+			bg=bg, card=card, input=bg:Lerp(card,0.5),
+			surface=card, surfaceHover=card:Lerp(tx,0.06), elevated=card:Lerp(tx,0.09),
+			link=bg, neutral=card:Lerp(tx,0.04), border=card:Lerp(tx,0.18),
+			divider=card:Lerp(tx,0.12), textDisabled=sub:Lerp(bg,0.4),
+			accent=acc, onAccent=useBg and bg or Color3.fromRGB(255,255,255),
+			good=e[8] and hx(e[8]) or Color3.fromRGB(87,210,143),
+			warn=e[9] and hx(e[9]) or Color3.fromRGB(240,178,50),
+			bad=e[10] and hx(e[10]) or Color3.fromRGB(237,66,69),
+			text=tx, subtext=sub,
+			modalBg=bg:Lerp(card,0.3), modalStep=bg,
+			_label=e[2], _extra=true,
+		}
+		order[#order+1] = e[1]
+	end
+	_G._NX_THEME_EXTRA = order
+end
 -- El tema "kali" se retiró junto con el estilo terminal. Las instalaciones que
 -- lo tuvieran guardado caen a "tor" para no arrancar sin un tema válido.
-if store.theme == "kali" then store.theme = "tor" end
+if store.theme == "kali" then store.theme = "arctic" end
 do
-	local _validThemes = { arctic=true, tor=true, negro=true, rosa=true, azul=true }
-	if not _validThemes[store.theme] then store.theme = "tor" end
+	local _validThemes = { arctic=true, negro=true, azul=true }
+	if not _validThemes[store.theme] and not (THEMES[store.theme] and THEMES[store.theme]._extra) then store.theme = "arctic" end
 end
 applyTheme(store.theme)
 
@@ -5256,16 +5319,11 @@ local function addDescription(parent, text)
 	local isLong = (utf8.len(text) or #text) > COLLAPSED
 	local expanded = false
 
-	local function refresh()
-		if (not isLong) or expanded then body.Text = text
-		else
-			local cut = utf8.offset(text, COLLAPSED + 1)
-			body.Text = (cut and text:sub(1, cut - 1) or text:sub(1, COLLAPSED)) .. "..."
-		end
-	end
-	refresh()
-
 	if isLong then
+		-- Texto completo siempre; cerrado se recorta a 4 lineas exactas y el
+		-- alto se anima (el texto no cambia de golpe = sin salto).
+		local lineH = game:GetService("TextService"):GetTextSize("Ag", body.TextSize, body.Font, Vector2.new(1e4, 1e4)).Y
+		local setBody = _G.NXSmoothReveal(body, lineH * 4)
 		local toggle = DS.makeButton(card, "Mostrar más", "ghost", {order = 6})
 		toggle.TextSize = DS.text.sm
 		toggle.TextColor3 = C.accent
@@ -5273,7 +5331,7 @@ local function addDescription(parent, text)
 		toggle.MouseButton1Click:Connect(function()
 			expanded = not expanded
 			toggle.Text = expanded and "Mostrar menos" or "Mostrar más"
-			refresh()
+			setBody(expanded, true)
 		end)
 	end
 	return card
@@ -5656,6 +5714,68 @@ local function showMiniProfileCard(userId, fallback)
 		end
 		friendsVal.Text = (fc and fc.count ~= nil) and tostring(fc.count) or "?"
 	end)
+end
+
+-- ====================== DESPLIEGUE SUAVE (helper comun) ======================
+-- Envuelve 'body' en un marco recortado y anima SOLO su alto (Quart Out, sin
+-- rebote). Nada cambia de Visible, asi la tarjeta crece/encoge sin saltos.
+do
+	_G.NXSmoothReveal = function(body, collapsedH)
+		local clip = Instance.new("Frame")
+		clip.Name = "_RevealClip"
+		clip.LayoutOrder = body.LayoutOrder
+		clip.BackgroundTransparency = 1
+		clip.ClipsDescendants = true
+		clip.Size = UDim2.new(1, 0, 0, collapsedH or 0)
+		clip.Parent = body.Parent
+		body.Parent = clip
+		body.Position = UDim2.new(0, 0, 0, 0)
+		body.Visible = true
+		local isOpen, tw = false, nil
+		local base = collapsedH or 0
+		local function target()
+			return isOpen and body.AbsoluteSize.Y or math.min(base, body.AbsoluteSize.Y)
+		end
+		-- Contenido que aparece desde 0: ademas del alto, el texto entra con
+		-- fade + desliz corto (6px) y sale igual. Quad Out, sin rebote.
+		local fadeIn = (base == 0) and body:IsA("TextLabel")
+		local ftw
+		local function fade(v, animate)
+			if not fadeIn then return end
+			if ftw then ftw:Cancel(); ftw = nil end
+			local goal = { TextTransparency = v and 0 or 1, Position = UDim2.new(0, 0, 0, v and 0 or -6) }
+			if animate and ANIM.enabled then
+				if v then body.TextTransparency = 1; body.Position = UDim2.new(0, 0, 0, -6) end
+				ftw = TweenService:Create(body,
+					TweenInfo.new(v and 0.28 or 0.16, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), goal)
+				ftw:Play()
+			else
+				body.TextTransparency = goal.TextTransparency; body.Position = goal.Position
+			end
+		end
+		local function set(v, animate)
+			isOpen = v
+			fade(v, animate)
+			if tw then tw:Cancel(); tw = nil end
+			local goal = UDim2.new(1, 0, 0, target())
+			if animate and ANIM.enabled then
+				local mine = TweenService:Create(clip,
+					TweenInfo.new(v and 0.3 or 0.24, Enum.EasingStyle.Quart, Enum.EasingDirection.Out),
+					{ Size = goal })
+				tw = mine
+				mine.Completed:Connect(function() if tw == mine then tw = nil end end)
+				mine:Play()
+			else
+				clip.Size = goal
+			end
+		end
+		-- Si el ancho cambia (re-wrap del texto) se reajusta sin animar.
+		body:GetPropertyChangedSignal("AbsoluteSize"):Connect(function()
+			if not tw then clip.Size = UDim2.new(1, 0, 0, target()) end
+		end)
+		set(false, false)
+		return set, clip
+	end
 end
 
 -- ====================== DESPLEGABLE DE AMIGOS (en Estadísticas) ======================
@@ -9491,20 +9611,14 @@ local function render(data, skipEntrance)
 			tBody.TextXAlignment = Enum.TextXAlignment.Left
 			tBody.TextYAlignment = Enum.TextYAlignment.Top
 			tBody.Text = trustBody
-			tBody.Visible = false
 			themed(tBody, "TextColor3", "text")
+			local tSet = _G.NXSmoothReveal(tBody, 0)
 
 			local tOpen = false
 			tToggle.MouseButton1Click:Connect(function()
 				tOpen = not tOpen
-				tBody.Visible = tOpen
 				tToggle.Text = tOpen and "▾ Ocultar" or "Detalle ▸"
-				task.defer(function()
-					if tCard and tCard.Parent then
-						tCard.AutomaticSize = Enum.AutomaticSize.None
-						tCard.AutomaticSize = Enum.AutomaticSize.Y
-					end
-				end)
+				tSet(tOpen, true)
 			end)
 		end
 
@@ -9561,20 +9675,14 @@ local function render(data, skipEntrance)
 			aBody.TextXAlignment = Enum.TextXAlignment.Left
 			aBody.TextYAlignment = Enum.TextYAlignment.Top
 			aBody.Text = altBody
-			aBody.Visible = false
 			themed(aBody, "TextColor3", "text")
+			local aSet = _G.NXSmoothReveal(aBody, 0)
 
 			local aOpen = false
 			aToggle.MouseButton1Click:Connect(function()
 				aOpen = not aOpen
-				aBody.Visible = aOpen
 				aToggle.Text = aOpen and "▾ Ocultar" or "Detalle ▸"
-				task.defer(function()
-					if aCard and aCard.Parent then
-						aCard.AutomaticSize = Enum.AutomaticSize.None
-						aCard.AutomaticSize = Enum.AutomaticSize.Y
-					end
-				end)
+				aSet(aOpen, true)
 			end)
 		end
 	end
@@ -9634,54 +9742,82 @@ do
 	end
 
 	-- Theme selector card
-	local themeCard = DS.makeCard(settingsScroll, {order = 1, title = "Temas"})
+	local function themeLabel(tn)
+		local t = THEMES[tn]
+		return (t and t._label) or titleCase(tn)
+	end
 
-	local thBtnRow = Instance.new("Frame", themeCard)
-	thBtnRow.LayoutOrder = 5
-	thBtnRow.Size = UDim2.new(1, 0, 0, 0)
-	thBtnRow.AutomaticSize = Enum.AutomaticSize.Y
-	thBtnRow.BackgroundTransparency = 1
-	local thGrid = Instance.new("UIGridLayout", thBtnRow)
-	thGrid.CellSize = UDim2.new(0, 90, 0, 38)
-	thGrid.CellPadding = UDim2.new(0, 6, 0, 6)
-	thGrid.SortOrder = Enum.SortOrder.LayoutOrder
-	thGrid.HorizontalAlignment = Enum.HorizontalAlignment.Left
+	-- Theme selector card
+	local themeCard = DS.makeCard(settingsScroll, {order = 1, title = "Temas", subtitle = "Paleta de color de toda la interfaz. Se aplica al instante."})
 
 	local thInfo = Instance.new("TextLabel", themeCard)
-	thInfo.LayoutOrder = 6; thInfo.Size = UDim2.new(1, 0, 0, 14); thInfo.BackgroundTransparency = 1
-	thInfo.Font = Enum.Font.Gotham; thInfo.TextSize = DS.text.xs; thInfo.TextColor3 = C.subtext
-	thInfo.Text = "Tema actual: " .. titleCase(store.theme); thInfo.TextXAlignment = Enum.TextXAlignment.Left
-	themed(thInfo, "TextColor3", "subtext")
+	thInfo.LayoutOrder = 2; thInfo.Size = UDim2.new(1, 0, 0, 16); thInfo.BackgroundTransparency = 1
+	thInfo.Font = Enum.Font.GothamBold; thInfo.TextSize = DS.text.xs; thInfo.TextColor3 = C.accent
+	thInfo.Text = "ACTIVO  " .. themeLabel(store.theme):upper(); thInfo.TextXAlignment = Enum.TextXAlignment.Left
+	themed(thInfo, "TextColor3", "accent")
+
+	local function sectionLabel(order, txt)
+		local l = Instance.new("TextLabel", themeCard)
+		l.LayoutOrder = order; l.Size = UDim2.new(1, 0, 0, 14); l.BackgroundTransparency = 1
+		l.Font = Enum.Font.GothamMedium; l.TextSize = DS.text.xs; l.TextColor3 = C.subtext
+		l.Text = txt; l.TextXAlignment = Enum.TextXAlignment.Left
+		themed(l, "TextColor3", "subtext")
+		return l
+	end
+
+	local function makeGrid(order)
+		local f = Instance.new("Frame", themeCard)
+		f.LayoutOrder = order
+		f.Size = UDim2.new(1, 0, 0, 0)
+		f.AutomaticSize = Enum.AutomaticSize.Y
+		f.BackgroundTransparency = 1
+		-- Margen interno de 2px: el UIStroke (2px al seleccionar) no se recorta
+		-- contra el borde de la tarjeta ni contra el clip de la coleccion.
+		local pad = Instance.new("UIPadding", f)
+		pad.PaddingLeft = UDim.new(0, 2); pad.PaddingRight = UDim.new(0, 2)
+		pad.PaddingTop = UDim.new(0, 2); pad.PaddingBottom = UDim.new(0, 2)
+		local g = Instance.new("UIGridLayout", f)
+		g.CellSize = UDim2.new(0, 104, 0, 50)
+		g.CellPadding = UDim2.new(0, 8, 0, 8)
+		g.SortOrder = Enum.SortOrder.LayoutOrder
+		g.HorizontalAlignment = Enum.HorizontalAlignment.Center
+		-- Celdas responsivas: columnas segun el ancho real, repartiendo el
+		-- espacio para que la fila quede llena y centrada (min 96px por celda).
+		local function fit()
+			local w = f.AbsoluteSize.X - 4
+			if w <= 0 then return end
+			local gap = 8
+			local cols = math.max(1, math.floor((w + gap) / (96 + gap)))
+			local cw = math.floor((w - (cols - 1) * gap) / cols)
+			g.CellSize = UDim2.new(0, math.min(cw, 150), 0, 50)
+		end
+		f:GetPropertyChangedSignal("AbsoluteSize"):Connect(fit)
+		task.defer(fit)
+		return f
+	end
+
+	sectionLabel(3, "ESENCIALES")
+	local thBtnRow = makeGrid(4)
 
 	local themeButtons = {}
-	local function paintThemeButtons(animate)
+	local function paintThemeButtons()
 		for _, b in ipairs(themeButtons) do
 			local tn = b:GetAttribute("ThemeKey")
 			local sel = (store.theme == tn)
 			local own = THEMES[tn]
 			local st = b:FindFirstChild("_ThemeStroke")
 			if st then
-				if sel then
-					st.Color = C.accent
-					st.Transparency = 0
-					st.Thickness = 2
-				else
-					st.Color = (own and own.border) or C.border
-					st.Transparency = 0.7
-					st.Thickness = 2
-				end
+				st.Color = sel and C.accent or ((own and own.border) or C.border)
+				st.Transparency = sel and 0 or 0.55
+				st.Thickness = sel and 2 or 1
 			end
-			if animate and ANIM.enabled then
-				local sc = b:FindFirstChild("_ThemeScale")
-				if not sc then sc = Instance.new("UIScale", b); sc.Name = "_ThemeScale" end
-				sc.Scale = 1   -- sin pop de escala al seleccionar tema
-			end
+			local bar = b:FindFirstChild("_SelBar")
+			if bar then bar.Visible = sel end
 		end
 	end
 	onRepaint(paintThemeButtons)
 
-	local themeOrderNormal = { "tor", "arctic", "negro", "rosa", "azul" }
-	local themeOrderBeta   = {}
+	local themeOrderNormal = { "arctic", "negro", "azul" }
 
 	local function makeThemeBtn(parent, tn, order)
 		local own = THEMES[tn]
@@ -9689,30 +9825,59 @@ do
 		tb.LayoutOrder = order
 		tb.BackgroundColor3 = own.bg
 		tb.AutoButtonColor = false
-		tb.Text = titleCase(tn); tb.Font = Enum.Font.GothamMedium; tb.TextSize = DS.text.sm; tb.BorderSizePixel = 0
-		tb.TextColor3 = own.text
-		tb.TextTruncate = Enum.TextTruncate.AtEnd
+		tb.Text = ""; tb.BorderSizePixel = 0
 		tb:SetAttribute("ThemeKey", tn)
 		Instance.new("UICorner", tb).CornerRadius = DS.corner.sm
-		local dot = Instance.new("Frame", tb)
-		dot.AnchorPoint = Vector2.new(1, 0)
-		dot.Size = UDim2.fromOffset(8, 8)
-		dot.Position = UDim2.new(1, -5, 0, 5)
-		dot.BackgroundColor3 = own.accent
-		dot.BorderSizePixel = 0
-		dot.ZIndex = tb.ZIndex + 1
-		Instance.new("UICorner", dot).CornerRadius = UDim.new(1, 0)
+		local grad = Instance.new("UIGradient", tb)
+		grad.Color = ColorSequence.new(own.card, own.bg)
+		grad.Rotation = 90
+
+		local name = Instance.new("TextLabel", tb)
+		name.BackgroundTransparency = 1
+		name.Position = UDim2.fromOffset(9, 7)
+		name.Size = UDim2.new(1, -18, 0, 16)
+		name.Font = Enum.Font.GothamBold; name.TextSize = DS.text.sm
+		name.TextColor3 = own.text; name.Text = themeLabel(tn)
+		name.TextXAlignment = Enum.TextXAlignment.Left
+		name.TextTruncate = Enum.TextTruncate.AtEnd
+
+		local sw = Instance.new("Frame", tb)
+		sw.BackgroundTransparency = 1
+		sw.Position = UDim2.new(0, 9, 1, -17)
+		sw.Size = UDim2.new(1, -18, 0, 9)
+		local sl = Instance.new("UIListLayout", sw)
+		sl.FillDirection = Enum.FillDirection.Horizontal
+		sl.Padding = UDim.new(0, 4)
+		for i, role in ipairs({ "accent", "good", "warn", "bad", "subtext" }) do
+			local d = Instance.new("Frame", sw)
+			d.LayoutOrder = i
+			d.Size = (i == 1) and UDim2.fromOffset(22, 9) or UDim2.fromOffset(9, 9)
+			d.BackgroundColor3 = own[role]
+			d.BorderSizePixel = 0
+			Instance.new("UICorner", d).CornerRadius = UDim.new(1, 0)
+		end
+
+		local bar = Instance.new("Frame", tb)
+		bar.Name = "_SelBar"
+		bar.AnchorPoint = Vector2.new(1, 0)
+		bar.Position = UDim2.new(1, -8, 0, 11)
+		bar.Size = UDim2.fromOffset(6, 6)
+		bar.BackgroundColor3 = own.accent
+		bar.BorderSizePixel = 0
+		bar.Visible = false
+		Instance.new("UICorner", bar).CornerRadius = UDim.new(1, 0)
+
 		local st = Instance.new("UIStroke", tb)
 		st.Name = "_ThemeStroke"
 		st.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
-		st.Thickness = 2
-		st.Transparency = 0.7
+		st.Thickness = 1
+		st.Transparency = 0.55
 		st.Color = own.border
 		table.insert(themeButtons, tb)
 		tb.MouseButton1Click:Connect(function()
 			setTheme(tn)
-			thInfo.Text = "Tema actual: " .. titleCase(tn)
-			paintThemeButtons(true)
+			thInfo.Text = "ACTIVO  " .. themeLabel(tn):upper()
+			paintThemeButtons()
 		end)
 	end
 
@@ -9720,8 +9885,78 @@ do
 		makeThemeBtn(thBtnRow, tn, i)
 	end
 
+	-- Coleccion completa: oculta tras "Mostrar mas" para no saturar la tarjeta.
+	local extra = _G._NX_THEME_EXTRA or {}
+	local extraLbl = sectionLabel(6, "COLECCION  ·  " .. #extra .. " PALETAS")
+	local extraGrid = makeGrid(7)
+	-- Contenedor recortado: su alto se anima entre 0 y el alto real de la grilla.
+	local extraClip = Instance.new("Frame", themeCard)
+	extraClip.LayoutOrder = 7
+	extraClip.BackgroundTransparency = 1
+	extraClip.ClipsDescendants = true
+	extraClip.Size = UDim2.new(1, 0, 0, 0)
+	-- Titulo y grilla viven DENTRO del clip: nada cambia de Visible al
+	-- colapsar, asi el layout de la tarjeta no salta al terminar.
+	local extraList = Instance.new("UIListLayout", extraClip)
+	extraList.SortOrder = Enum.SortOrder.LayoutOrder
+	extraList.Padding = UDim.new(0, 8)
+	extraLbl.Parent = extraClip; extraLbl.LayoutOrder = 1
+	extraGrid.Parent = extraClip; extraGrid.LayoutOrder = 2
+	local extraLayout = extraList
+	for i, tn in ipairs(extra) do
+		makeThemeBtn(extraGrid, tn, i)
+	end
 
-	paintThemeButtons(false)
+	local moreBtn = Instance.new("TextButton", themeCard)
+	moreBtn.LayoutOrder = 5
+	moreBtn.Size = UDim2.new(1, 0, 0, 30)
+	moreBtn.AutoButtonColor = false
+	moreBtn.BorderSizePixel = 0
+	moreBtn.BackgroundColor3 = C.surfaceHover
+	moreBtn.Font = Enum.Font.GothamMedium; moreBtn.TextSize = DS.text.sm
+	moreBtn.TextColor3 = C.text
+	themed(moreBtn, "BackgroundColor3", "surfaceHover")
+	themed(moreBtn, "TextColor3", "text")
+	Instance.new("UICorner", moreBtn).CornerRadius = DS.corner.sm
+	local mbSt = Instance.new("UIStroke", moreBtn)
+	mbSt.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+	mbSt.Transparency = 0.6
+	themed(mbSt, "Color", "border")
+
+	local open = (THEMES[store.theme] and THEMES[store.theme]._extra) and true or false
+	local clipTween
+	local function fullH()
+		return extraLayout and extraLayout.AbsoluteContentSize.Y or 0
+	end
+	local function setOpen(v, animate)
+		open = v
+		moreBtn.Text = v and "Mostrar menos" or ("Mostrar mas  ·  " .. #extra .. " paletas")
+		if clipTween then clipTween:Cancel(); clipTween = nil end
+		local target = UDim2.new(1, 0, 0, v and fullH() or 0)
+		if animate and ANIM.enabled then
+			-- Quart Out en ambos sentidos: sin rebote ni elastico.
+			clipTween = TweenService:Create(extraClip,
+				TweenInfo.new(v and 0.32 or 0.26, Enum.EasingStyle.Quart, Enum.EasingDirection.Out),
+				{ Size = target })
+			local myTween = clipTween
+			clipTween.Completed:Connect(function(state)
+				if clipTween == myTween then clipTween = nil end
+			end)
+			clipTween:Play()
+		else
+			extraClip.Size = target
+		end
+	end
+	-- Si el ancho cambia y reordena la grilla, ajusta el alto cuando esta abierto.
+	if extraLayout then
+		extraLayout:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(function()
+			if open and not clipTween then extraClip.Size = UDim2.new(1, 0, 0, fullH()) end
+		end)
+	end
+	setOpen(open, false)
+	moreBtn.MouseButton1Click:Connect(function() setOpen(not open, true) end)
+
+	paintThemeButtons()
 
 	-- NX Head Tags toggle
 	DS.makeToggleRow(settingsScroll,
@@ -9947,7 +10182,7 @@ do
 			task.wait()
 
 			-- 4. Verificar y reparar store
-			local defaults = { theme = "tor", headTags = true, animations = true, ownTag = true, introEnabled = true, introSeen = false, advanced = false }
+			local defaults = { theme = "arctic", headTags = true, animations = true, ownTag = true, introEnabled = true, introSeen = false, advanced = false }
 			local storeFixed = 0
 			for k, v in pairs(defaults) do
 				if store[k] == nil then
@@ -9956,7 +10191,7 @@ do
 				end
 			end
 			if type(store.theme) ~= "string" or not THEMES[store.theme] then
-				store.theme = "tor"
+				store.theme = "arctic"
 				storeFixed = storeFixed + 1
 			end
 			if storeFixed > 0 then
