@@ -3474,7 +3474,11 @@ local function cleanupAll()
 	-- Los Head Tags tienen su propio RenderStepped, conexiones de Players y un
 	-- refresco HTTP. Destruir solo la GUI no los detenía, así que al cerrar el
 	-- Analyzer quedaban activos en segundo plano durante toda la sesión.
-	pcall(function() if _G.NXHeadTags and _G.NXHeadTags.Stop then _G.NXHeadTags.Stop() end end)
+	-- Solo los de ESTA ejecución: si ya hay otra más nueva, sus tags no se tocan.
+	pcall(function()
+		local tags = _G.NXHeadTags
+		if tags and tags.Stop and tags._dueno == gui then tags.Stop() end
+	end)
 	-- La lista forma parte de esta misma sesión; no debe sobrevivir con botones
 	-- que apuntan a un Analyzer ya destruido.
 	pcall(function()
@@ -13057,6 +13061,7 @@ do
 
     local NXHeadTags = {}
     NXHeadTags._running = false
+    NXHeadTags._dueno   = gui    -- ejecución a la que pertenece (lo mira cleanupAll)
     NXHeadTags._anim    = true   -- false = pausa glow/shimmer (toggle de Animaciones)
 
     local lerp = _G.NXDS.lerp
@@ -13940,6 +13945,12 @@ Animations.luxe = {
     end
 
     function TagManager:apply(player)
+        -- Parado = no se crea nada. Una descarga o refresco que termina DESPUÉS
+        -- de Stop() llegaba aquí y dejaba un tag suelto que ya nadie borraba.
+        if not NXHeadTags._running then
+            self:remove(player)
+            return
+        end
         if (not CONFIG.SHOW_OWN_TAG) and player == LocalPlayer then
             self:remove(player)
             return
@@ -13980,7 +13991,12 @@ Animations.luxe = {
         local newCtx = buildBillboard(player, tag)
         newCtx.adornee = head
         newCtx.billboard.Adornee = head
-        newCtx.billboard.Parent  = self:_getContainer()
+        local cont = self:_getContainer()
+        -- Un solo tag por jugador: fuera los sueltos de una ejecución anterior.
+        for _, viejo in ipairs(cont:GetChildren()) do
+            if viejo.Name == newCtx.billboard.Name then viejo:Destroy() end
+        end
+        newCtx.billboard.Parent  = cont
         self.active[player] = newCtx
     end
 
@@ -14388,6 +14404,12 @@ Animations.luxe = {
             unhookPlayer(player)
         end
         TagManager:clearAll()
+        -- La carpeta se va entera, con cualquier tag suelto que quedara dentro.
+        local pg = LocalPlayer:FindFirstChildOfClass("PlayerGui")
+        for _, f in ipairs(pg and pg:GetChildren() or {}) do
+            if f.Name == "NXHeadTags" then f:Destroy() end
+        end
+        TagManager.container = nil
     end
 
     function NXHeadTags.Redraw()
@@ -15280,10 +15302,20 @@ end)()
 
 
 	-- ── 8) Sincronía con el TEMA EN VIVO (recalcula degradados de acento).
-	-- ── 9) HUD: subida un poco para aprovechar el espacio, sin pegarla al borde.
+	-- ── 9) HUD: dentro de la franja superior de Roblox. La lista de jugadores
+	-- nativa empieza justo debajo de esa franja, así que no se pisan.
 	pcall(function()
 		local hud = gui:FindFirstChild("PrismHUD")
-		if hud then hud.Position = UDim2.new(1, -16, 0, 28) end
+		if not hud then return end
+		local function colocar()
+			local franja = GuiService:GetGuiInset().Y
+			if franja <= 0 then franja = 58 end              -- aún sin calcular
+			local alto = math.clamp(franja - 12, 38, 46)     -- 38 = mínimo del contenido
+			hud.Size = UDim2.fromOffset(60, alto)
+			hud.Position = UDim2.new(1, -16, 0, math.max(2, math.floor((franja - alto) / 2)))
+		end
+		colocar()
+		track(GuiService:GetPropertyChangedSignal("TopbarInset"):Connect(colocar))
 	end)
 
 end)()
@@ -15588,6 +15620,623 @@ end)()
 		pcall(saveStore)
 		NXIntro.play()
 	end
+end)()
+
+-- ╔══════════════════════════════════════════════════════════════════════╗
+-- ║   PRISM BOARD  ·  lista de jugadores propia (sustituye a la nativa)  ║
+-- ╠══════════════════════════════════════════════════════════════════════╣
+-- ║  Solo cambia la presentación: lee los mismos datos que la nativa      ║
+-- ║  (Players, Teams y leaderstats) y ordena igual (stat principal de     ║
+-- ║  mayor a menor, luego nombre). Añade "Analyze" en cada fila.          ║
+-- ║  La nativa vuelve al cerrar el Analyzer o en modo discreto, y si el   ║
+-- ║  juego la tiene oculta, esta tampoco sale. IIFE: scope propio.        ║
+-- ╚══════════════════════════════════════════════════════════════════════╝
+;(function()
+	local StarterGui = game:GetService("StarterGui")
+	local Teams      = game:GetService("Teams")
+	local DS         = _G.NXDS
+	local LISTA      = Enum.CoreGuiType.PlayerList
+	local MAX_STATS  = 4                                  -- mismo tope que la nativa
+	local FILA, EQUIPO, CABECERA, GAP = 34, 24, 30, 2
+	local MENU_W, MENU_CAB, OPCION = 190, 46, 30           -- menú de usuario
+	local ANALYZE_W  = 64
+
+	-- ── 1) DATOS: lectura, orden y formato ───────────────────────────────
+	local TIPOS = { IntValue = true, NumberValue = true, StringValue = true, BoolValue = true,
+		IntConstrainedValue = true, DoubleConstrainedValue = true }
+	local vistoN, visto = 0, {}                           -- orden de aparición de cada stat
+
+	local function numero(v)
+		local n = type(v) ~= "boolean" and tonumber(v) or nil
+		if n and n == n then return n end
+		return nil
+	end
+
+	local function leerStats(plr)
+		local vals, defs = {}, {}
+		local ls = plr:FindFirstChild("leaderstats")
+		if ls then
+			for _, s in ipairs(ls:GetChildren()) do
+				if TIPOS[s.ClassName] and vals[s.Name] == nil then
+					if not visto[s.Name] then vistoN = vistoN + 1; visto[s.Name] = vistoN end
+					local pr = s:FindFirstChild("Priority")
+					vals[s.Name] = s.Value
+					defs[#defs + 1] = { name = s.Name, id = visto[s.Name],
+						primary = s:FindFirstChild("IsPrimary") ~= nil,
+						priority = pr and TIPOS[pr.ClassName] and numero(pr.Value) or 0 }
+				end
+			end
+		end
+		return vals, defs
+	end
+
+	local function ordenStats(a, b)
+		if a.primary ~= b.primary then return a.primary end
+		if a.priority ~= b.priority then return a.priority < b.priority end
+		return a.id < b.id
+	end
+
+	-- Números primero (mayor a menor), luego textos, luego sin dato; empate por nombre.
+	local function ordenJugadores(a, b)
+		local na, nb = numero(a.main), numero(b.main)
+		local ca = na and 1 or (a.main ~= nil and 2 or 3)
+		local cb = nb and 1 or (b.main ~= nil and 2 or 3)
+		if ca ~= cb then return ca < cb end
+		if ca == 1 and na ~= nb then return na > nb end
+		if ca == 2 and tostring(a.main) ~= tostring(b.main) then return tostring(a.main) > tostring(b.main) end
+		return a.name:upper() < b.name:upper()
+	end
+
+	local function ordenEquipos(a, b)
+		if a.neutral ~= b.neutral then return b.neutral end
+		if a.total ~= b.total then return a.total > b.total end
+		return a.name < b.name
+	end
+
+	local function formato(v)
+		if v == nil then return "-" end
+		local n = type(v) == "number" and v or nil
+		if not n then return tostring(v) end
+		if n ~= n or n == math.huge or n == -math.huge then return tostring(n) end
+		local abs, signo = math.abs(n), n < 0 and "-" or ""
+		if abs >= 1e18 then return string.format("%.2e", n) end
+		for _, u in ipairs({ { 1e15, "Qa" }, { 1e12, "T" }, { 1e9, "B" }, { 1e6, "M" }, { 1e5, "K" } }) do
+			if abs >= u[1] then
+				local div = u[2] == "K" and 1e3 or u[1]
+				return signo .. (string.format("%.1f", math.floor(abs / div * 10) / 10):gsub("%.0$", "")) .. u[2]
+			end
+		end
+		local txt = abs == math.floor(abs) and string.format("%d", abs)
+			or (string.format("%.2f", abs):gsub("0+$", ""):gsub("%.$", ""))
+		return signo .. (txt:gsub("^(%d+)(%d%d%d)", "%1,%2"))
+	end
+
+	-- ── 2) VENTANA ───────────────────────────────────────────────────────
+	local board = Instance.new("ScreenGui")
+	board.Name = "PrismBoard"
+	board.ResetOnSpawn = false
+	board.IgnoreGuiInset = true
+	board.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+	board.DisplayOrder = gui.DisplayOrder - 1             -- por debajo del panel
+	board.Enabled = false
+
+	local function texto(parent, size, font, role, align)
+		local t = Instance.new("TextLabel")
+		t.BackgroundTransparency = 1
+		t.Font = font
+		t.TextSize = size
+		t.TextXAlignment = align or Enum.TextXAlignment.Left
+		t.TextTruncate = Enum.TextTruncate.AtEnd
+		t.Text = ""
+		themed(t, "TextColor3", role)
+		t.Parent = parent
+		return t
+	end
+	local function boton(parent, txt)
+		local b = Instance.new("TextButton")
+		b.AutoButtonColor = false
+		b.BorderSizePixel = 0
+		b.Font = Enum.Font.GothamBold
+		b.TextSize = 12
+		b.TextTruncate = Enum.TextTruncate.AtEnd          -- nunca se sale del botón
+		b.Text = txt
+		themed(b, "BackgroundColor3", "neutral")
+		themed(b, "TextColor3", "text")
+		Instance.new("UICorner", b).CornerRadius = UDim.new(0, 6)
+		local s = Instance.new("UIStroke", b)
+		s.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+		s.Transparency = 0.35
+		themed(s, "Color", "accent")
+		DS.interact(b, "neutral")
+		b.Parent = parent
+		return b
+	end
+
+	-- Capas: la tabla (CAPA.tabla) va siempre por encima de su menú (CAPA.menu).
+	local CAPA = { menu = 1, tabla = 10 }
+	local function tarjeta(nombre, capa)
+		local f = Instance.new("Frame")
+		f.Name = nombre
+		f.ZIndex = capa
+		f.AnchorPoint = Vector2.new(1, 0)
+		f.BorderSizePixel = 0
+		f.BackgroundTransparency = 0.1
+		themed(f, "BackgroundColor3", "bg")
+		Instance.new("UICorner", f).CornerRadius = UDim.new(0, 10)
+		local borde = Instance.new("UIStroke", f)
+		borde.Transparency = 0.6
+		themed(borde, "Color", "border")
+		f.Parent = board
+		return f
+	end
+	local panel = tarjeta("Panel", CAPA.tabla)
+
+	local titulo = texto(panel, 13, Enum.Font.GothamBold, "text")
+	titulo.Position = UDim2.fromOffset(12, 0)
+
+	local lista = Instance.new("ScrollingFrame")
+	lista.Name = "Lista"
+	lista.BackgroundTransparency = 1
+	lista.BorderSizePixel = 0
+	lista.Position = UDim2.fromOffset(0, CABECERA)
+	lista.Size = UDim2.new(1, 0, 1, -CABECERA - 6)
+	lista.ScrollBarThickness = 3
+	lista.ScrollingDirection = Enum.ScrollingDirection.Y
+	themed(lista, "ScrollBarImageColor3", "accent")
+	lista.Parent = panel
+	local orden = Instance.new("UIListLayout", lista)
+	orden.SortOrder = Enum.SortOrder.LayoutOrder
+	orden.Padding = UDim.new(0, GAP)
+
+	-- Columnas de stats: mismas posiciones en cabecera, equipos y filas.
+	local ancho, statW, nStats = 0, 62, 0
+	local function columnas(parent, cols, alto, role)
+		for i = 1, MAX_STATS do
+			local l = cols[i]
+			if i <= nStats and not l then
+				l = texto(parent, 12, Enum.Font.GothamMedium, role, Enum.TextXAlignment.Center)
+				cols[i] = l
+			end
+			if l then
+				l.Visible = i <= nStats
+				l.Size = UDim2.fromOffset(statW - 4, alto)
+				l.Position = UDim2.new(1, -(ANALYZE_W + 14) - (nStats - i + 1) * statW, 0, 0)
+			end
+		end
+	end
+	local function anchoNombre(x) return math.max(20, ancho - x - nStats * statW - ANALYZE_W - 18) end
+
+	-- ── 3) FILAS ─────────────────────────────────────────────────────────
+	local filas, secciones, cabeceraCols = {}, {}, {}
+	local sucio, parado, menuDe = false, false, nil
+	local sincronizar
+	local function marcar()
+		if sucio or parado then return end
+		sucio = true
+		task.delay(0.15, function()                       -- agrupa ráfagas de cambios
+			sucio = false
+			if not parado and board.Enabled then sincronizar() end
+		end)
+	end
+	local function soltar(conns)
+		for _, c in ipairs(conns) do c:Disconnect() end
+		table.clear(conns)
+	end
+	local function aviso(msg)
+		if _G.NXToast then pcall(_G.NXToast, "shield", msg) end
+	end
+
+	-- Mismo camino que el botón "Analizar" del menú rápido.
+	local function analizar(plr)
+		if NXWin.analyzing then aviso("Ya hay un análisis en curso."); return end
+		_G.NXAnalyze(tostring(plr.UserId), "quick")
+	end
+
+	-- Menú de usuario: las acciones que daba la lista nativa al pulsar un nombre.
+	-- Se abre a la IZQUIERDA de la tabla, a la altura de la fila, sin pisarla.
+	local menu = tarjeta("Acciones", CAPA.menu)
+	menu.Active = true                                    -- no deja pasar el clic al juego
+	menu.Visible = false
+	local menuNombre = texto(menu, 13, Enum.Font.GothamBold, "text")
+	menuNombre.Position = UDim2.fromOffset(12, 7)
+	menuNombre.Size = UDim2.new(1, -24, 0, 18)
+	local menuUsuario = texto(menu, 12, Enum.Font.GothamMedium, "subtext")
+	menuUsuario.Position = UDim2.fromOffset(12, 24)
+	menuUsuario.Size = UDim2.new(1, -24, 0, 16)
+	local acciones = {}
+	for i, t in ipairs({ "Ver avatar", "Añadir amigo", "Bloquear", "Denunciar" }) do
+		local b = boton(menu, t)
+		b.Size = UDim2.new(1, -16, 0, OPCION - 4)
+		b.Position = UDim2.fromOffset(8, MENU_CAB + (i - 1) * OPCION)
+		b.TextXAlignment = Enum.TextXAlignment.Left
+		local pd = Instance.new("UIPadding", b)
+		pd.PaddingLeft = UDim.new(0, 10); pd.PaddingRight = UDim.new(0, 10)
+		acciones[i] = b
+	end
+	local menuFilaY, menuTween = 0, nil                   -- Y de la fila dentro de la lista
+	local function colocarMenu(entrada)
+		if menuTween then menuTween:Cancel(); menuTween = nil end
+		menu.Visible = menuDe ~= nil
+		if not menuDe then return end
+		local alto = MENU_CAB + (acciones[2].Visible and #acciones or 1) * OPCION + 4
+		local arriba = panel.Position.Y.Offset
+		local y = arriba + math.clamp(CABECERA + menuFilaY - lista.CanvasPosition.Y,
+			CABECERA, math.max(CABECERA, panel.Size.Y.Offset - FILA))
+		y = math.max(arriba, math.min(y, board.AbsoluteSize.Y - alto - 8))
+		local destino = UDim2.new(1, panel.Position.X.Offset - ancho - 8, 0, y)
+		menu.Size = UDim2.fromOffset(MENU_W, alto)
+		if entrada and ANIM.enabled then                  -- sale de detrás de la tabla
+			menu.Position = UDim2.new(1, destino.X.Offset + 24, 0, y)
+			menuTween = motionTween(menu, DS.motion.base, { Position = destino })
+		else
+			menu.Position = destino
+		end
+	end
+	lista:GetPropertyChangedSignal("CanvasPosition"):Connect(function() colocarMenu() end)
+	local esAmigo, bloqueado = false, false
+	local function nativo(nombre, plr)
+		if not pcall(function() StarterGui:SetCore(nombre, plr) end) then
+			aviso("Roblox no permitió abrir esa opción.")
+		end
+	end
+	acciones[1].Activated:Connect(function()
+		local plr = menuDe
+		if plr and not pcall(function() GuiService:InspectPlayerFromUserId(plr.UserId) end) then
+			aviso("Roblox no permitió abrir esa opción.")
+		end
+	end)
+	acciones[2].Activated:Connect(function()
+		if menuDe then nativo(esAmigo and "PromptUnfriend" or "PromptSendFriendRequest", menuDe) end
+	end)
+	acciones[3].Activated:Connect(function()
+		if menuDe then nativo(bloqueado and "PromptUnblockPlayer" or "PromptBlockPlayer", menuDe) end
+	end)
+	-- Denunciar: misma llamada interna que usa la lista nativa. Abre el formulario
+	-- de Roblox con el jugador ya elegido; enviar la denuncia es cosa del usuario.
+	-- Si el executor no permite cargar ese módulo, abre el menú Esc y lo explica.
+	local function denunciar(plr)
+		local ok = pcall(function()
+			local rg = game:GetService("CoreGui"):FindFirstChild("RobloxGui")
+			require(rg.Modules.Settings.Pages.ReportAbuseMenuContainerPage):ReportPlayer(plr, "PlayerDropDown")
+		end)
+		if ok then task.wait(0.6) end
+		if GuiService.MenuIsOpen then
+			if ok then return end
+		else
+			pcall(function()
+				local vim = game:GetService("VirtualInputManager")
+				vim:SendKeyEvent(true, Enum.KeyCode.Escape, false, game)
+				vim:SendKeyEvent(false, Enum.KeyCode.Escape, false, game)
+			end)
+		end
+		aviso("En el menú Esc, abre Denunciar y elige a @" .. plr.Name .. ".")
+	end
+	acciones[4].Activated:Connect(function()
+		local plr = menuDe
+		if not plr then return end
+		menuDe = nil
+		colocarMenu()
+		task.spawn(denunciar, plr)
+	end)
+
+	local function leerAmistad(plr, rec)
+		local ok, amigo = pcall(function() return player:IsFriendsWith(plr.UserId) end)
+		if not ok then return end
+		rec.amigo = amigo
+		if not parado and filas[plr] == rec then rec.aro.Enabled = amigo end
+	end
+	local function pintarOpciones(plr, rec)
+		local listo = plr ~= player and rec.amigo ~= nil
+		if listo then
+			local ok, ids = pcall(function() return StarterGui:GetCore("GetBlockedUserIds") end)
+			esAmigo = rec.amigo
+			bloqueado = ok and type(ids) == "table" and table.find(ids, plr.UserId) ~= nil
+			acciones[2].Text = esAmigo and "Eliminar amigo" or "Añadir amigo"
+			acciones[3].Text = bloqueado and "Desbloquear" or "Bloquear"
+		end
+		for i = 2, #acciones do acciones[i].Visible = listo end
+	end
+	local function abrirMenu(plr)
+		menuDe = menuDe ~= plr and plr or nil
+		if menuDe then
+			local rec = filas[plr]
+			pintarOpciones(plr, rec)                      -- con lo ya sabido, al instante
+			if plr ~= player then
+				task.spawn(function()
+					leerAmistad(plr, rec)
+					if parado or menuDe ~= plr then return end
+					if rec.amigo == nil then rec.amigo = false end
+					local antes = acciones[2].Visible
+					pintarOpciones(plr, rec)
+					if acciones[2].Visible ~= antes then colocarMenu() end
+				end)
+			end
+		end
+		sincronizar()
+		colocarMenu(true)
+	end
+
+	-- Vuelve a escuchar los leaderstats cuando cambia su estructura.
+	local function vigilarStats(plr, rec)
+		soltar(rec.stats)
+		local function oir(sig, fn) rec.stats[#rec.stats + 1] = sig:Connect(fn) end
+		local function estructura() vigilarStats(plr, rec); marcar() end
+		local ls = plr:FindFirstChild("leaderstats")
+		if not ls then return end
+		oir(ls.ChildAdded, estructura)
+		oir(ls.ChildRemoved, estructura)
+		for _, s in ipairs(ls:GetChildren()) do
+			if TIPOS[s.ClassName] then
+				oir(s:GetPropertyChangedSignal("Value"), marcar)
+				oir(s:GetPropertyChangedSignal("Name"), marcar)
+				oir(s.ChildAdded, estructura)
+				oir(s.ChildRemoved, estructura)
+				local pr = s:FindFirstChild("Priority")
+				if pr and TIPOS[pr.ClassName] then oir(pr:GetPropertyChangedSignal("Value"), marcar) end
+			end
+		end
+	end
+
+	local function alta(plr)
+		if filas[plr] or parado then return end
+		local rec = { conns = {}, stats = {}, cols = {} }
+		filas[plr] = rec
+		local f = Instance.new("TextButton")
+		f.Name = plr.Name
+		f.Text = ""
+		f.AutoButtonColor = false
+		f.BorderSizePixel = 0
+		f.BackgroundTransparency = 1
+		f.Size = UDim2.new(1, 0, 0, FILA)
+		themed(f, "BackgroundColor3", "text")
+		DS.interact(f, "text", "ghost")
+		rec.fila = f
+
+		rec.franja = Instance.new("Frame", f)              -- color del equipo
+		rec.franja.BorderSizePixel = 0
+		rec.franja.Size = UDim2.fromOffset(3, FILA - 10)
+		rec.franja.Position = UDim2.fromOffset(3, 5)
+
+		local av = Instance.new("ImageLabel", f)
+		av.Size = UDim2.fromOffset(26, 26)
+		av.Position = UDim2.fromOffset(12, 4)
+		av.BorderSizePixel = 0
+		av.Image = ("rbxthumb://type=AvatarHeadShot&id=%d&w=48&h=48"):format(plr.UserId)
+		themed(av, "BackgroundColor3", "surface")
+		Instance.new("UICorner", av).CornerRadius = UDim.new(1, 0)
+		rec.aro = Instance.new("UIStroke", av)             -- aro = amigo
+		rec.aro.Thickness = 1.4
+		rec.aro.Enabled = false
+		themed(rec.aro, "Color", "good")
+
+		rec.nombre = texto(f, 13, Enum.Font.GothamMedium, plr == player and "accent" or "text")
+		rec.nombre.Position = UDim2.fromOffset(46, 0)
+
+		local b = boton(f, "Analyze")
+		b.Name = "Analyze"
+		b.Size = UDim2.fromOffset(ANALYZE_W, 24)
+		b.Position = UDim2.new(1, -(ANALYZE_W + 8), 0, 5)
+		b.Activated:Connect(function() analizar(plr) end)
+		f.Activated:Connect(function() abrirMenu(plr) end)
+		f.Parent = lista
+
+		local function oir(sig, fn) rec.conns[#rec.conns + 1] = sig:Connect(fn) end
+		local function hijo(c)
+			if c.Name == "leaderstats" then vigilarStats(plr, rec); marcar() end
+		end
+		oir(plr.ChildAdded, hijo)
+		oir(plr.ChildRemoved, hijo)
+		for _, p in ipairs({ "Team", "Neutral", "DisplayName", "MembershipType" }) do
+			oir(plr:GetPropertyChangedSignal(p), marcar)
+		end
+		vigilarStats(plr, rec)
+		if plr ~= player then task.spawn(leerAmistad, plr, rec) end
+		marcar()
+	end
+	local function baja(plr)
+		local rec = filas[plr]
+		if not rec then return end
+		filas[plr] = nil
+		if menuDe == plr then menuDe = nil end
+		soltar(rec.conns); soltar(rec.stats)
+		rec.fila:Destroy()
+		marcar()
+	end
+
+	local function seccion(clave)
+		local s = secciones[clave]
+		if s then return s end
+		s = { cols = {}, frame = Instance.new("Frame") }
+		s.frame.BorderSizePixel = 0
+		s.frame.BackgroundTransparency = 0.75
+		s.frame.Size = UDim2.new(1, 0, 0, EQUIPO)
+		s.nombre = texto(s.frame, 12, Enum.Font.GothamBold, "text")
+		s.nombre.Position = UDim2.fromOffset(12, 0)
+		s.frame.Parent = lista
+		secciones[clave] = s
+		return s
+	end
+
+	-- ── 4) PINTADO ───────────────────────────────────────────────────────
+	sincronizar = function()
+		if parado then return end
+		-- stats de todos los jugadores → columnas
+		local porNombre, stats, jugadores = {}, {}, {}
+		for plr, rec in pairs(filas) do
+			local vals, defs = leerStats(plr)
+			jugadores[#jugadores + 1] = { plr = plr, rec = rec, vals = vals, name = plr.Name }
+			for _, d in ipairs(defs) do
+				local g = porNombre[d.name]
+				if not g then
+					porNombre[d.name] = d
+					stats[#stats + 1] = d
+				else
+					g.primary = g.primary or d.primary
+					g.priority = math.max(g.priority, d.priority)
+				end
+			end
+		end
+		table.sort(stats, ordenStats)
+		nStats = math.min(#stats, MAX_STATS)
+		for _, j in ipairs(jugadores) do j.main = stats[1] and j.vals[stats[1].name] end
+		table.sort(jugadores, ordenJugadores)
+
+		-- tamaño y sitio: bajo la barra HUD, con su mismo margen derecho
+		local vp = board.AbsoluteSize
+		local franja = GuiService:GetGuiInset().Y
+		if franja <= 0 then franja = 58 end
+		local maxW = math.max(240, vp.X * 0.5)
+		statW = 62
+		if 182 + ANALYZE_W + nStats * statW > maxW then statW = 48 end
+		ancho = math.min(maxW, 182 + ANALYZE_W + nStats * statW)
+
+		titulo.Text = "Jugadores  " .. #jugadores
+		titulo.Size = UDim2.fromOffset(anchoNombre(12), CABECERA)
+		columnas(panel, cabeceraCols, CABECERA, "subtext")
+		for i = 1, nStats do cabeceraCols[i].Text = stats[i].name end
+
+		-- equipos (solo si el juego los tiene)
+		local equipos, grupos, grupoDe = Teams:GetTeams(), {}, {}
+		if #equipos > 0 then
+			for _, t in ipairs(equipos) do
+				local g = { clave = t, name = t.Name, color = t.TeamColor.Color, neutral = false, total = 0, lista = {} }
+				grupos[#grupos + 1] = g
+				grupoDe[t] = g
+			end
+		end
+		local libre = { clave = "neutral", name = "Neutral", neutral = true, total = 0, lista = {} }
+		for _, j in ipairs(jugadores) do
+			local g = (not j.plr.Neutral and j.plr.Team and grupoDe[j.plr.Team]) or libre
+			g.lista[#g.lista + 1] = j
+			g.total = g.total + (numero(j.main) or 0)
+		end
+		if #libre.lista > 0 then grupos[#grupos + 1] = libre end
+		table.sort(grupos, ordenEquipos)
+
+		local n, alto, usadas = 0, 0, {}
+		for _, g in ipairs(grupos) do
+			if #equipos > 0 then
+				local s = seccion(g.clave)
+				usadas[g.clave] = true
+				n = n + 1
+				s.frame.LayoutOrder = n
+				s.frame.BackgroundColor3 = g.color or C.neutral
+				s.nombre.Text = g.name
+				s.nombre.Size = UDim2.fromOffset(anchoNombre(12), EQUIPO)
+				columnas(s.frame, s.cols, EQUIPO, "text")
+				for i = 1, nStats do
+					local suma
+					for _, j in ipairs(g.lista) do
+						local v = numero(j.vals[stats[i].name])
+						if v then suma = (suma or 0) + v end
+					end
+					s.cols[i].Text = suma and formato(suma) or ""
+				end
+				alto = alto + EQUIPO + GAP
+			end
+			for _, j in ipairs(g.lista) do
+				local rec, plr = j.rec, j.plr
+				n = n + 1
+				rec.fila.LayoutOrder = n
+				rec.franja.Visible = g.color ~= nil
+				if g.color then rec.franja.BackgroundColor3 = g.color end
+				rec.nombre.Text = plr.DisplayName
+					.. (plr.HasVerifiedBadge and " " .. utf8.char(0xE000) or "")
+					.. (plr.MembershipType == Enum.MembershipType.Premium and " " .. utf8.char(0xE001) or "")
+				rec.nombre.Size = UDim2.fromOffset(anchoNombre(46), FILA)
+				columnas(rec.fila, rec.cols, FILA, "text")
+				for i = 1, nStats do rec.cols[i].Text = formato(j.vals[stats[i].name]) end
+				if menuDe == plr then
+					menuFilaY = alto
+					menuNombre.Text = plr.DisplayName
+					menuUsuario.Text = "@" .. plr.Name
+				end
+				alto = alto + FILA + GAP
+			end
+		end
+		for clave, s in pairs(secciones) do
+			if not usadas[clave] then s.frame:Destroy(); secciones[clave] = nil end
+		end
+
+		lista.CanvasSize = UDim2.fromOffset(0, alto)
+		panel.Size = UDim2.fromOffset(ancho, math.min(CABECERA + 6 + alto, math.max(120, vp.Y * 0.5)))
+		panel.Position = UDim2.new(1, -16, 0, math.max(franja, 40) + 6)
+		colocarMenu()
+	end
+
+	-- ── 5) RELEVO CON LA NATIVA ──────────────────────────────────────────
+	-- juegoQuiere = si el juego tiene la lista activada. Solo se oculta la nativa
+	-- mientras la propia está en uso, y se devuelve tal y como estaba.
+	local juegoQuiere = StarterGui:GetCoreGuiEnabled(LISTA)
+	local abierta, propios = true, 0
+	local function nativaActiva() return StarterGui:GetCoreGuiEnabled(LISTA) end
+	local function aplicar()
+		if parado then return end
+		local usar = juegoQuiere and gui.Enabled
+		if usar and nativaActiva() then
+			propios = propios + 1
+			if not pcall(function() StarterGui:SetCoreGuiEnabled(LISTA, false) end) then propios = propios - 1 end
+			usar = not nativaActiva()                     -- nunca las dos a la vez
+		elseif not usar and juegoQuiere and not nativaActiva() then
+			pcall(function() StarterGui:SetCoreGuiEnabled(LISTA, true) end)
+		end
+		board.Enabled = usar and abierta
+		if board.Enabled then sincronizar() end
+	end
+	local conns = {}
+	local function oir(sig, fn) conns[#conns + 1] = sig:Connect(fn) end
+	oir(StarterGui.CoreGuiChangedSignal, function(tipo, activo)
+		if tipo ~= LISTA and tipo ~= Enum.CoreGuiType.All then return end
+		if activo then
+			juegoQuiere = true
+		elseif tipo == LISTA and propios > 0 then
+			propios = propios - 1                         -- la ocultamos nosotros
+			return
+		else
+			juegoQuiere = false
+		end
+		aplicar()
+	end)
+	oir(gui:GetPropertyChangedSignal("Enabled"), aplicar)
+	oir(gui:GetPropertyChangedSignal("DisplayOrder"), function() board.DisplayOrder = gui.DisplayOrder - 1 end)
+	oir(board:GetPropertyChangedSignal("AbsoluteSize"), marcar)
+	oir(GuiService:GetPropertyChangedSignal("TopbarInset"), marcar)
+	oir(UserInputService.InputBegan, function(input, procesado)
+		if procesado or UserInputService:GetFocusedTextBox() then return end
+		if menuDe and input.UserInputType == Enum.UserInputType.MouseButton1 then
+			menuDe = nil                                  -- clic fuera: se cierra
+			colocarMenu()
+		end
+		if input.KeyCode == Enum.KeyCode.Tab and juegoQuiere and gui.Enabled then
+			abierta = not abierta                         -- misma tecla que la nativa
+			aplicar()
+		end
+	end)
+	oir(Players.PlayerAdded, alta)
+	oir(Players.PlayerRemoving, baja)
+	local function vigilarEquipo(t)
+		if not t:IsA("Team") then return end
+		oir(t:GetPropertyChangedSignal("Name"), marcar)
+		oir(t:GetPropertyChangedSignal("TeamColor"), marcar)
+	end
+	oir(Teams.ChildAdded, function(t) vigilarEquipo(t); marcar() end)
+	oir(Teams.ChildRemoved, marcar)
+	for _, t in ipairs(Teams:GetTeams()) do vigilarEquipo(t) end
+
+	-- Cierre: misma señal que cleanupAll, pero con conexión propia para
+	-- devolver la lista nativa pase lo que pase con el resto.
+	oir(gui.AncestryChanged, function(_, padre)
+		if padre or parado then return end
+		parado = true
+		soltar(conns)
+		for _, rec in pairs(filas) do soltar(rec.conns); soltar(rec.stats) end
+		board:Destroy()
+		if juegoQuiere then pcall(function() StarterGui:SetCoreGuiEnabled(LISTA, true) end) end
+	end)
+
+	board.Parent = playerGui
+	for _, plr in ipairs(Players:GetPlayers()) do alta(plr) end
+	aplicar()
 end)()
 
 --[[ ==========================================================================
