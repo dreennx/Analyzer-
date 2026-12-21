@@ -1,79 +1,139 @@
-
 <h1 align="center">NX Analyzer</h1>
 
 <p align="center">
   <b>Analizador de perfiles públicos de Roblox</b><br>
-  Script Luau con interfaz minimalista, 13 temas y validación de datos en tiempo real.
+  Script en Luau que reúne, valida y presenta la información pública de una cuenta en una sola interfaz.
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-3.9.3-blueviolet?style=flat-square" alt="version"/>
-  <img src="https://img.shields.io/badge/lenguaje-Luau-blue?style=flat-square" alt="luau"/>
-  <img src="https://img.shields.io/badge/licencia-Proprietary-red?style=flat-square" alt="license"/>
+  <img src="https://img.shields.io/badge/versi%C3%B3n-3.1-blueviolet?style=flat-square" alt="Versión 3.1"/>
+  <img src="https://img.shields.io/badge/lenguaje-Luau-blue?style=flat-square" alt="Lenguaje: Luau"/>
+  <img src="https://img.shields.io/badge/precio-gratuito-brightgreen?style=flat-square" alt="Precio: gratuito"/>
+  <img src="https://img.shields.io/badge/licencia-propietaria-red?style=flat-square" alt="Licencia propietaria"/>
+</p>
+
+<p align="center">
+  <a href="#descripción">Descripción</a> ·
+  <a href="#requisitos">Requisitos</a> ·
+  <a href="#uso">Uso</a> ·
+  <a href="#funciones">Funciones</a> ·
+  <a href="#privacidad-y-red">Privacidad</a> ·
+  <a href="#licencia">Licencia</a>
 </p>
 
 ---
 
-## ¿Qué es?
+## Descripción
 
-NX Analyzer es un script de Luau que analiza perfiles públicos de Roblox desde el cliente. Reúne solo información pública (perfil, amigos, seguidores, grupos, badges, juegos, inventario y avatar) y la muestra en una interfaz limpia, con puntuación de riesgo y validación de cada dato recibido.
+NX Analyzer consulta los datos públicos de un perfil de Roblox (identidad, estadísticas, grupos, badges, experiencias, avatar e inventario) y los organiza en pestañas, con puntuaciones orientativas y comprobación de cada respuesta recibida.
+
+El principio del proyecto es sencillo: **no se inventan datos**. Si una fuente falla, el campo aparece como «No disponible»; si el usuario ha ocultado un dato, se indica y no cuenta en su contra.
+
+NX Analyzer es gratuito.
+
+## Requisitos
+
+| Requisito | Necesario para |
+|-----------|----------------|
+| Executor compatible con Luau y con peticiones HTTP (`request` o equivalente) | Funcionamiento general |
+| `writefile`, `readfile` e `isfile` (opcional) | Guardar preferencias, historial y caché |
+| `getcustomasset` (opcional) | Mostrar iconos y fondos propios |
+
+## Uso
+
+1. Entra en una experiencia de Roblox y ejecuta [`ANALYZER.lua`](ANALYZER.lua) en tu executor.
+2. Escribe un nombre de usuario o un UserId en el buscador, o pulsa **Analyze** junto a un jugador en la lista del servidor.
+3. Consulta los resultados en las pestañas.
+
+| Tecla | Acción |
+|-------|--------|
+| `RightShift` | Ocultar o mostrar el Analyzer |
+| `Tab` | Ocultar o mostrar la lista de jugadores |
 
 ## Pestañas
 
 | Pestaña | Contenido |
 |---------|-----------|
-| **Perfil** | ID, username, display name, fecha de creación, edad de la cuenta, descripción, verificación, presencia y avatar. |
-| **Estadísticas** | Amigos, seguidores, seguidos, grupos, badges y juegos creados. |
-| **Items** | Inventario público y valor (datos de Rolimons cuando están disponibles). |
-| **Análisis** | Puntuación de riesgo por factores (antigüedad, actividad, historial, red social, etc.). |
-| **Huella** | Huella digital pública del perfil: historial de nombres y cambios detectados entre análisis. |
-| **Ajustes** | Tema, animaciones, head tags, intro y herramienta de reparación (RPA). |
+| **Perfil** | Identidad, fecha de creación, antigüedad, descripción, verificación, presencia, suscripción e historial de nombres. |
+| **Estadísticas** | Amigos, seguidores, seguidos, grupos, badges, favoritos y experiencias creadas. |
+| **Items** | Objetos equipados, precio del avatar, grupos, badges recientes y RAP. |
+| **Análisis** | Puntuaciones de confianza, actividad, influencia y riesgo de cuenta alternativa. |
+| **Huella** | Enlaces e informe copiable. En modo avanzado, también identificadores, recolección profunda y estado de cada fuente. |
+| **Ajustes** | Temas, animaciones, tags, NX Shields, modo avanzado, modo OPSEC y reparación. |
 
-## Características
+## Funciones
 
-- **Quick Analyze**: añade un botón **Analizar** al menú que aparece al hacer clic sobre un jugador; analiza su perfil al instante. El menú se adapta al tema del Analyzer y se cierra al pulsar fuera.
-- **Lista de jugadores**: los jugadores del servidor en tarjetas, con acceso directo al análisis.
-- **NX Shields**: verifica la integridad de cada respuesta de la API y descarta datos vacíos, corruptos o inconsistentes. No muestra datos inventados.
-- **NX Intel**: historial de usernames y cambios de perfil, guardado en local.
-- **NX Head Tags**: tags visuales sobre los jugadores, sincronizados desde un repositorio remoto.
-- **Username Decoder**: analiza el patrón del nombre de usuario.
-- **RPA (Reparar)**: en Ajustes. Revisa y repara la configuración local, la caché de iconos y fondos, y el estado de la UI.
-- **Avisos remotos**: mensajes del desarrollador que se muestran dentro del Analyzer.
-- **13 temas**: cambio en vivo sin recargar.
-- **Interfaz**: pestañas a todo el ancho que se adaptan al redimensionar, arrastre suave de la ventana, feedback de hover, transiciones fluidas y sin animaciones de rebote. Las animaciones se pueden desactivar.
-- **Iconos y fondos con caché**: se cargan desde disco al instante, se verifican y se vuelven a descargar si el archivo está dañado.
-- **Persistencia local**: guarda tus preferencias en JSON con copia de seguridad automática.
+### Análisis
 
-## Temas
+- **NX Shields**: comprueba las respuestas de las APIs y descarta las vacías, corruptas o inconsistentes antes de mostrarlas.
+- **NX Intel**: guarda en tu equipo los cambios de perfil observados entre análisis.
+- **Username Decoder**: propone posibles nombres a partir del nombre de usuario. Funciona en local, sin consultas externas.
+- **RAP**: se calcula con el inventario oficial de Roblox y usa Rolimon's como respaldo.
 
-Negro · Azul · Verde · Tor (por defecto) · Rojo · Morado · Cyan · Rosa · Arctic · Naranja · Tokyo · Claro · NX
+### Lista de jugadores
 
-## Estructura
+- Sustituye a la lista de Roblox con los mismos datos y el mismo orden, y añade **Analyze** en cada fila.
+- Al pulsar un jugador se abre un menú para ver su avatar, añadirlo o eliminarlo como amigo, bloquearlo o denunciarlo.
+- La lista original vuelve al cerrar u ocultar el Analyzer.
+
+### Interfaz
+
+- **30 paletas**: Arctic (predeterminada), Negro, Azul y una colección de 27, entre ellas Catppuccin, Dracula, Nord, Tokyo Night, Gruvbox y GitHub. Se aplican al instante.
+- **NX Head Tags**: etiquetas sobre los jugadores registrados en este repositorio. Un clic cerca de uno de ellos te teletransporta a su posición.
+- **Barra superior**: jugadores, latencia y FPS en tiempo real.
+- **Reparar RPA**: revisa la configuración, la caché de iconos y el estado de la interfaz.
+
+## Cómo interpretar las puntuaciones
+
+Las puntuaciones van de 0 a 100 y son **estimaciones basadas en reglas**, no pruebas. El riesgo de cuenta alternativa combina seis factores:
+
+| Factor | Peso |
+|--------|-----:|
+| Antigüedad | 25 % |
+| Actividad | 25 % |
+| Red social | 20 % |
+| Perfil | 15 % |
+| Verificación | 10 % |
+| Historial de nombres | 5 % |
+
+Un valor alto no demuestra que una cuenta sea alternativa, y las sugerencias del Username Decoder no confirman la identidad de nadie. No los uses como única base para acusar o sancionar a otra persona.
+
+## Privacidad y red
+
+- **Credenciales**: el script no lee la cookie `.ROBLOSECURITY` ni pide contraseñas, y no envía cookies ni tokens de sesión al servidor intermedio.
+- **Modo OPSEC** (activado de forma predeterminada): las consultas a las APIs de Roblox pasan primero por un servidor intermedio del proyecto, de modo que Roblox recibe la IP de ese servidor y no la tuya. Si no responde, se usa la conexión directa.
+- **Qué recibe el servidor intermedio**: la consulta, es decir, su dirección, su método y, cuando procede, sus parámetros públicos. Como cualquier servidor, también recibe la IP desde la que te conectas.
+- **Con el modo OPSEC desactivado**: las consultas salen directamente desde tu equipo y, como último recurso, pueden hacerse con el cliente de Roblox, que podría asociarlas a tu sesión.
+- **Otras conexiones**: GitHub, para tags, iconos y avisos del desarrollador, y Rolimon's, para datos de valor.
+- **Datos guardados**: las preferencias y el historial se almacenan en la carpeta de trabajo de tu executor.
+
+## Limitaciones
+
+- Roblox limita la frecuencia de consultas y exige iniciar sesión para algunos datos; en esos casos el campo aparece como no disponible.
+- Las funciones disponibles dependen del executor que utilices.
+- Los cambios en las APIs de Roblox pueden afectar temporalmente al funcionamiento.
+
+## Estructura del repositorio
 
 ```
-├── ANALYZER.lua        # Script principal (~16.7K líneas)
-├── assets/             # Iconos y recursos de la UI
-└── LICENSE             # All Rights Reserved
+├── ANALYZER.lua     # Script principal
+├── assets/          # Fondos e iconos de la interfaz
+├── tags/v2/         # Roles y etiquetas de jugadores
+├── LICENSE          # Condiciones de uso
+└── README.md
 ```
 
-## Requisitos
+## Aviso
 
-- Roblox con un executor compatible con Luau y peticiones HTTP.
-- Opcional: `writefile` / `readfile` / `isfile` (persistencia y caché) y `getcustomasset` (iconos y fondos).
+NX Analyzer es un proyecto independiente, sin afiliación con Roblox Corporation ni con Rolimon's, ni respaldo de ninguno de los dos. El uso de executors puede incumplir las condiciones de uso de Roblox y acarrear sanciones en tu cuenta; utilizarlo es responsabilidad tuya.
 
-## Uso
+## Soporte
 
-1. Ejecuta `ANALYZER.lua` en tu executor dentro de una partida.
-2. Escribe el username o el ID del perfil, o haz clic sobre un jugador y pulsa **Analizar**.
-3. Revisa los resultados en las pestañas.
-
-## Privacidad
-
-El Analyzer solo consulta endpoints públicos. **No lee ni envía tu cookie de sesión ni tus credenciales.**
+Para comunicar un error o proponer una mejora, abre una [incidencia](https://github.com/dreennx/Analyzer-/issues) e indica el executor que usas, los pasos para reproducir el problema y, si es posible, una captura.
 
 ## Licencia
 
-Licencia propietaria. Todos los derechos reservados. Consulta [LICENSE](LICENSE).
+Uso personal gratuito. Todos los derechos reservados: no se permite modificar, redistribuir ni vender el software sin autorización. Consulta las condiciones completas en [LICENSE](LICENSE).
 
 ---
 

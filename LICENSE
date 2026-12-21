@@ -1,22 +1,57 @@
-All Rights Reserved
+LICENCIA DE USO DE NX ANALYZER
+Todos los derechos reservados
 
 Copyright (c) 2026 dreennx
 
-This software and associated documentation files (the "Software") are the
-exclusive property of dreennx. All rights are reserved.
+1. TITULARIDAD
+   NX Analyzer, incluidos su código fuente, su interfaz, sus recursos gráficos
+   y su documentación (en adelante, el "Software"), es propiedad exclusiva de
+   dreennx (en adelante, el "Titular"). El Software se ofrece bajo licencia; no
+   se vende ni se transfiere su propiedad. Los componentes, marcas y servicios
+   de terceros pertenecen a sus respectivos propietarios.
 
-No part of this Software may be reproduced, distributed, transmitted,
-modified, adapted, displayed, published, sold, licensed, or otherwise
-exploited for any purpose without the prior written permission of the
-copyright holder.
+2. USO PERMITIDO
+   Se concede a cualquier persona un permiso gratuito, personal, no exclusivo,
+   intransferible y revocable para descargar y ejecutar el Software, sin
+   modificarlo, con fines personales y no comerciales.
 
-Unauthorized copying, redistribution, reverse engineering, decompilation,
-or any other use of this Software, in whole or in part, is strictly
-prohibited and may result in civil and criminal penalties.
+3. USOS PROHIBIDOS
+   Salvo autorización previa y por escrito del Titular, no se permite:
 
-For permission requests, contact the copyright holder through GitHub:
-https://github.com/dreennx
+   a) copiar, publicar o redistribuir el Software, en todo o en parte, más allá
+      de lo necesario para el uso permitido en la cláusula 2;
+   b) modificarlo, adaptarlo, traducirlo o crear obras derivadas;
+   c) venderlo, alquilarlo, sublicenciarlo o explotarlo comercialmente;
+   d) descompilarlo o someterlo a ingeniería inversa;
+   e) eliminar, ocultar o alterar los avisos de autoría o las marcas de
+      identificación que contiene;
+   f) presentarlo como propio o atribuir su autoría a terceros.
 
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED. IN NO EVENT SHALL THE COPYRIGHT HOLDER BE LIABLE FOR ANY CLAIM,
-DAMAGES OR OTHER LIABILITY ARISING FROM THE USE OF THIS SOFTWARE.
+   Estas prohibiciones no limitan los derechos que la ley aplicable reconozca
+   con carácter irrenunciable, ni los que las Condiciones del Servicio de GitHub
+   conceden a sus usuarios sobre los repositorios públicos.
+
+4. RESPONSABILIDAD DEL USUARIO
+   Quien utilice el Software es responsable de hacerlo conforme a la ley, a las
+   condiciones de las plataformas de terceros y a los derechos de otras
+   personas, incluida su privacidad.
+
+5. TERMINACIÓN
+   El incumplimiento de esta licencia extingue automáticamente el permiso
+   concedido. En ese caso, deberá cesar el uso del Software y eliminarse toda
+   copia. El uso no autorizado podrá dar lugar a las acciones legales que
+   correspondan.
+
+6. AUSENCIA DE GARANTÍA
+   EL SOFTWARE SE PROPORCIONA "TAL CUAL", SIN GARANTÍAS DE NINGÚN TIPO, EXPRESAS
+   O IMPLÍCITAS, INCLUIDAS, ENTRE OTRAS, LAS DE COMERCIABILIDAD, IDONEIDAD PARA
+   UN FIN DETERMINADO, EXACTITUD DE LOS DATOS Y DISPONIBILIDAD.
+
+7. LIMITACIÓN DE RESPONSABILIDAD
+   EN LA MEDIDA PERMITIDA POR LA LEY, EL TITULAR NO SERÁ RESPONSABLE DE NINGUNA
+   RECLAMACIÓN, DAÑO, PÉRDIDA DE DATOS, SANCIÓN O SUSPENSIÓN DE CUENTAS NI DE
+   CUALQUIER OTRA RESPONSABILIDAD DERIVADA DEL SOFTWARE O DE SU USO.
+
+8. AUTORIZACIONES
+   Las solicitudes de permiso deben dirigirse al Titular a través de GitHub:
+   https://github.com/dreennx
