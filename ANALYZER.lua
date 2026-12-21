@@ -12191,7 +12191,8 @@ do
 	local PROPS = { "BackgroundColor3", "BackgroundTransparency", "BorderSizePixel",
 		"TextColor3", "Font", "TextSize", "TextScaled", "ScrollBarThickness", "ScrollBarImageColor3",
 		"Size", "Position", "AnchorPoint", "CanvasSize", "AutomaticCanvasSize",
-		"TextWrapped", "TextTruncate", "TextXAlignment", "ScrollingEnabled" }
+		"TextWrapped", "TextTruncate", "TextXAlignment", "ScrollingEnabled",
+		"TextTransparency", "TextStrokeTransparency" }
 	local function save(st, inst)
 		st.orig = st.orig or {}
 		if st.orig[inst] then return end
@@ -12219,6 +12220,43 @@ do
 	end
 	local function isGlow()
 		return THEMES[store.theme] and THEMES[store.theme]._glow or false
+	end
+
+	-- Oculta el texto al momento y lo mantiene oculto si el juego lo repinta.
+	function Q.sinTexto(st, t)
+		st.mudos = st.mudos or {}
+		for _, k in ipairs({ "TextTransparency", "TextStrokeTransparency" }) do
+			setp(st, t, k, 1)
+			if not st.mudos[t] then
+				qc(t:GetPropertyChangedSignal(k):Connect(function()
+					if t[k] ~= 1 then t[k] = 1 end
+				end))
+			end
+		end
+		st.mudos[t] = true
+	end
+
+	-- El tirador del juego llena la pista; el nuestro es 8 px más bajo y ese hueco
+	-- le permitía moverse en vertical. Se arrastra solo en X (que fija el volumen).
+	function Q.soloHorizontal(st, knob)
+		if st.knob == knob then return end
+		st.knob = knob
+		local det = knob:FindFirstChildOfClass("UIDragDetector")
+		if det then
+			pcall(function()
+				local estilo, eje = det.DragStyle, det.DragAxis
+				st.soltarEje = function() det.DragStyle = estilo; det.DragAxis = eje end
+				det.DragStyle = Enum.UIDragDetectorDragStyle.TranslateLine
+				det.DragAxis = Vector2.new(1, 0)
+			end)
+		end
+		-- Respaldo: si algo cambia la Y, vuelve a su sitio sin tocar la X.
+		qc(knob:GetPropertyChangedSignal("Position"):Connect(function()
+			local p = knob.Position
+			if p.Y.Scale ~= 0 or p.Y.Offset ~= 4 then
+				knob.Position = UDim2.new(p.X.Scale, p.X.Offset, 0, 4)
+			end
+		end))
 	end
 
 	function Q.skin(display, st)
@@ -12359,7 +12397,7 @@ do
 			end
 		end
 
-		-- Volumen: pista + tirador. El texto va DENTRO del tirador, en 2 líneas.
+		-- Volumen: pista + tirador con icono de altavoz en lugar del texto.
 		if vol then
 			box(vol, H_VOL, "surface", glow and 0.35 or 0)
 			local knob = vol:FindFirstChild("drag")
@@ -12377,6 +12415,17 @@ do
 				setp(st, knob, "TextWrapped", true)
 				setp(st, knob, "TextColor3", C.onAccent)
 				addOnce(knob, "UICorner", { CornerRadius = UDim.new(0, 6) })
+				-- Icono incluido en el propio cliente de Roblox (blanco: se tiñe con el tema).
+				addOnce(knob, "ImageLabel", { AnchorPoint = Vector2.new(0.5, 0.5),
+					Position = UDim2.fromScale(0.5, 0.5), Size = UDim2.fromOffset(22, 22),
+					BackgroundTransparency = 1, ScaleType = Enum.ScaleType.Fit, Active = false,
+					ImageColor3 = C.onAccent, ZIndex = knob.ZIndex + 1,
+					Image = "rbxasset://textures/ui/VoiceChat/Misc/MuteAllSpeaker.png" })
+				Q.sinTexto(st, knob)
+				for _, d in ipairs(knob:GetDescendants()) do
+					if d:IsA("TextLabel") or d:IsA("TextButton") then Q.sinTexto(st, d) end
+				end
+				Q.soloHorizontal(st, knob)
 			end
 		end
 
@@ -12404,6 +12453,7 @@ do
 		for display, st in pairs(Q.applied) do
 			pcall(function()
 				if st.btnFrame then st.btnFrame:Destroy() end
+				if st.soltarEje then pcall(st.soltarEje) end
 				for inst, o in pairs(st.orig or {}) do
 					if inst.Parent then
 						for k, v in pairs(o) do pcall(function() inst[k] = v end) end
