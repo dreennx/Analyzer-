@@ -816,7 +816,7 @@ local EXECUTOR_NAME = detectExecutor()
 -- ventanas se montan en CoreGui (gethui si existe). Si el executor no lo permite,
 -- se quedan en PlayerGui: por encima del juego, pero por debajo de Roblox.
 do
-	local K = { sitios = {}, host = nil, TOPE = 2147483647, FONDO = -1000 }
+	local K = { sitios = {}, host = nil, TOPE = 2147483646, FONDO = -1000 }   -- TOPE + 1 = avisos
 	local core
 	local function anadir(fn)
 		local ok, s = pcall(fn)
@@ -877,6 +877,12 @@ end
 pcall(function()
 	if _G.NXHeadTags and _G.NXHeadTags.Stop then _G.NXHeadTags.Stop() end
 end)
+-- Lo demás de la sesión anterior también se para aquí: en juegos con señales
+-- diferidas su cleanupAll corre DESPUÉS de montar esta ejecución.
+_G.NXAlive = false
+for _, n in ipairs({ "NXScan", "NXV2", "NXQuick" }) do
+	pcall(function() _G[n].stop() end)
+end
 -- Cinturón y tirantes: barrer billboards huérfanos (si un Stop previo no llegó a
 -- limpiarlos, p. ej. una ejecución que falló a medias) y una Lista anterior. El
 -- do...end libera sus registros al cerrar (no gasta locals de raíz).
@@ -1151,9 +1157,21 @@ local function rawGet(url)
 		H.coolN[host] = nil
 	end
 	if b and (sc == nil or (sc >= 200 and sc < 300)) and #b < 262144 then
-		if H.n >= 300 then H.cache, H.n = {}, 0 end
-		if not H.cache[url] then H.n = H.n + 1 end
-		H.cache[url] = { t = os.clock(), b = b, s = st }
+		-- Lo caducado se suelta cada TTL (las URL con "?v=hora" nunca se repiten y
+		-- se quedaban ocupando memoria). Tope: 300 respuestas u 8 MB.
+		local ahora = os.clock()
+		if ahora - (H.barrido or 0) >= H.TTL or H.n >= 300 or (H.bytes or 0) + #b > 8388608 then
+			H.barrido, H.n, H.bytes = ahora, 0, 0
+			for u, e in pairs(H.cache) do
+				if ahora - e.t >= H.TTL then H.cache[u] = nil
+				else H.n = H.n + 1; H.bytes = H.bytes + #e.b end
+			end
+			if H.n >= 300 or H.bytes + #b > 8388608 then H.cache, H.n, H.bytes = {}, 0, 0 end
+		end
+		local previa = H.cache[url]
+		if previa then H.bytes = H.bytes - #previa.b else H.n = H.n + 1 end
+		H.bytes = H.bytes + #b
+		H.cache[url] = { t = ahora, b = b, s = st }
 	end
 
 	fl.b, fl.s, fl.done = b, st, true
@@ -3441,6 +3459,7 @@ local _wn_mk = { 0x64, 0x37, 0x65, 0x33, 0x61, 0x2D, 0x34, 0x61, 0x38, 0x63, 0x3
 _G.NXAlive = true
 local gui = Instance.new("ScreenGui")
 gui.Name = "UtilityPanel"
+_G.NXDuenio = gui                                     -- ejecución actual (lo mira cleanupAll)
 gui.ResetOnSpawn = false
 gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
 gui.IgnoreGuiInset = true
@@ -3454,7 +3473,7 @@ task.defer(function()
 	pcall(function()
 		local conn = playerGui.ChildAdded:Connect(function(hijo)
 			if hijo ~= gui and not _G.NXCapa.cedida and hijo:IsA("ScreenGui") and hijo.DisplayOrder >= gui.DisplayOrder then
-				gui.DisplayOrder = math.min(hijo.DisplayOrder + 1, 2147483647)
+				gui.DisplayOrder = math.min(hijo.DisplayOrder + 1, _G.NXCapa.TOPE)
 			end
 		end)
 		table.insert(connections, conn)
@@ -3463,6 +3482,44 @@ end)
 
 if (store.introEnabled ~= false) and (store.introSeen ~= true) then
 	gui.Enabled = false
+end
+
+-- ====================== ENTRADA EN SECUENCIA ======================
+-- Cada ventana nace oculta y entra por turno detrás de la bienvenida:
+-- 1 Analyzer · 2 ventana de jugadores · 3 barra superior · 4 leaderboard.
+-- La reproduce _G.NXBienvenida.iniciar().
+do
+	local E = { activa = true, fases = {} }
+	_G.NXEntrada = E
+	function E.esconder(fase, dy, ...)
+		if not E.activa then return end
+		E.fases[fase] = { dy = dy, ... }
+		for _, inst in ipairs(E.fases[fase]) do inst.Visible = false end
+	end
+	function E.terminar()                                 -- deja todo visible
+		E.activa = false
+		for _, f in pairs(E.fases) do
+			for _, inst in ipairs(f) do pcall(function() inst.Visible = true end) end
+		end
+		E.fases = {}
+	end
+	-- Seguro: si algo falla durante la carga, nada se queda oculto.
+	task.delay(25, function() if E.activa then E.terminar() end end)
+end
+
+-- Espera a que un icono esté descargado; true si ya se puede usar. Tras 30 s
+-- comprueba una vez por segundo (Reparar puede traerlo más tarde) y termina si
+-- el elemento 'inst' se destruyó o si esta ejecución ya no es la actual.
+_G.NXEsperaIcono = function(key, inst)
+	local duenio, t = _G.NXDuenio, 0
+	while not (_G.NXIcons and _G.NXIcons[key] and _G.NXIcons[key] ~= "") do
+		if _G.NXAlive == false or _G.NXDuenio ~= duenio then return false end
+		if t >= 30 and inst and not inst.Parent then return false end
+		local paso = t < 30 and 0.1 or 1
+		task.wait(paso)
+		t = t + paso
+	end
+	return true
 end
 
 -- ====================== SISTEMA DE CONEXIONES ======================
@@ -3499,10 +3556,14 @@ do
 		track(conn)
 	end
 
-	pcall(function() nukeToast(game:GetService("CoreGui")) end)
+	local core = game:GetService("CoreGui")
+	local okCore = pcall(nukeToast, core)
 	pcall(function()
 		if type(gethui) == "function" then
-			nukeToast(gethui())
+			local h = gethui()
+			-- Si gethui() está dentro de CoreGui, ya lo cubre la vigilancia de arriba.
+			if okCore and (h == core or h:IsDescendantOf(core)) then return end
+			nukeToast(h)
 		end
 	end)
 end
@@ -3512,15 +3573,17 @@ end
 local cancelAllInfinites
 
 local function cleanupAll()
-	_G.NXAlive = false   -- corta bucles de espera (iconos, etc.) pendientes
+	-- Si ya hay otra ejecución más nueva, sus módulos y su lista no se tocan.
+	local mio = _G.NXDuenio == gui
+	if mio then _G.NXAlive = false end   -- corta bucles de espera (iconos, etc.) pendientes
 	for _, c in ipairs(connections) do
 		pcall(function() c:Disconnect() end)
 	end
 	table.clear(connections)
 	cancelAllInfinites()
-	pcall(function() if _G.NXScan and _G.NXScan.stop then _G.NXScan.stop() end end)
-	pcall(function() if _G.NXV2 and _G.NXV2.stop then _G.NXV2.stop() end end)
-	pcall(function() if _G.NXQuick and _G.NXQuick.stop then _G.NXQuick.stop() end end)
+	pcall(function() if mio and _G.NXScan and _G.NXScan.stop then _G.NXScan.stop() end end)
+	pcall(function() if mio and _G.NXV2 and _G.NXV2.stop then _G.NXV2.stop() end end)
+	pcall(function() if mio and _G.NXQuick and _G.NXQuick.stop then _G.NXQuick.stop() end end)
 	-- Los Head Tags tienen su propio RenderStepped, conexiones de Players y un
 	-- refresco HTTP. Destruir solo la GUI no los detenía, así que al cerrar el
 	-- Analyzer quedaban activos en segundo plano durante toda la sesión.
@@ -3532,7 +3595,7 @@ local function cleanupAll()
 	-- La lista forma parte de esta misma sesión; no debe sobrevivir con botones
 	-- que apuntan a un Analyzer ya destruido.
 	pcall(function()
-		local list = _G.NXCapa.buscar("ListaJugadoresModerna")
+		local list = mio and _G.NXCapa.buscar("ListaJugadoresModerna")
 		if list then list:Destroy() end
 	end)
 end
@@ -3547,9 +3610,18 @@ local guiHidden = false
 local NXWin = {}
 NXWin.analyzing = false
 local function setHidden(h)
+	if _G.NXEntrada.cerrando then return end
+	local antes = guiHidden
 	guiHidden = h
-	gui.Enabled = not h
-	if (not h) and NXWin.playOpenAnim then pcall(NXWin.playOpenAnim) end
+	if h then
+		_G.NXEntrada.salirTodo(function() if guiHidden then gui.Enabled = false end end)
+		return
+	end
+	gui.Enabled = true
+	if NXWin.playOpenAnim then pcall(NXWin.playOpenAnim) end
+	if antes then
+		task.defer(function() if not guiHidden and gui.Parent then _G.NXEntrada.entrarTodo() end end)
+	end
 end
 track(UserInputService.InputBegan:Connect(function(input, processed)
 	if processed or UserInputService:GetFocusedTextBox() then return end
@@ -3559,7 +3631,7 @@ track(UserInputService.InputBegan:Connect(function(input, processed)
 end))
 
 -- ====================== CAPAS: orden y cesión de paso ======================
--- Orden fijo: Analyzer (TOPE) > ventana de jugadores (-1) > leaderboard (-2).
+-- Orden fijo: avisos (TOPE + 1) > Analyzer (TOPE) > ventana de jugadores (-1) > leaderboard (-2).
 do
 	local K = _G.NXCapa
 	local Gs = game:GetService("GuiService")
@@ -3658,6 +3730,136 @@ local function setAnimationsEnabled(on)
 	if not ANIM.enabled then cancelAllInfinites() end
 	if _G.NXHeadTags and _G.NXHeadTags.SetAnimationsEnabled then
 		pcall(_G.NXHeadTags.SetAnimationsEnabled, ANIM.enabled)
+	end
+end
+
+-- ====================== ENTRADA Y SALIDA DE VENTANAS ======================
+-- Una sola animación para todo: la ventana entera (fondo, tarjetas, textos y sombra)
+-- pasa a un grupo temporal y se funde como una única imagen. Se mueve el grupo, no la
+-- ventana: su posición, arrastre y anclaje no cambian.
+do
+	local E = _G.NXEntrada
+	local grupos = setmetatable({}, { __mode = "k" })     -- pieza -> grupo en curso
+
+	local function soltar(g)                              -- devuelve las piezas a su sitio
+		if g.fin then return end
+		g.fin = true
+		if g.tween then g.tween:Cancel() end
+		for _, inst in ipairs(g.piezas) do
+			if grupos[inst] == g then grupos[inst] = nil end
+			if inst.Parent == g.marco then pcall(function() inst.Parent = g.lugar end) end
+		end
+		g.marco:Destroy()
+	end
+
+	-- Si las piezas ya se estaban animando, sigue desde el punto en que iban.
+	local function agrupar(lugar, transp, dy, piezas)
+		for _, inst in ipairs(piezas) do
+			local previo = grupos[inst]
+			if previo then
+				transp, dy = previo.marco.GroupTransparency, previo.marco.Position.Y.Offset
+				soltar(previo)
+			end
+		end
+		local marco = Instance.new("CanvasGroup")
+		marco.Name = "NXEntrada"
+		marco.BackgroundTransparency = 1
+		marco.BorderSizePixel = 0
+		marco.Size = UDim2.fromScale(1, 1)
+		marco.Position = UDim2.fromOffset(0, dy)
+		marco.GroupTransparency = transp
+		marco.ZIndex = piezas[#piezas].ZIndex
+		marco.Parent = lugar
+		local g = { marco = marco, lugar = lugar, piezas = piezas }
+		for _, inst in ipairs(piezas) do
+			grupos[inst] = g
+			inst.Parent = marco
+			inst.Visible = true
+		end
+		return g
+	end
+
+	function E.entrar(lugar, dy, dur, piezas)
+		local ok, g
+		if ANIM.enabled and lugar and lugar.Enabled then ok, g = pcall(agrupar, lugar, 1, dy, piezas) end
+		if not ok then
+			for _, inst in ipairs(piezas) do
+				if grupos[inst] then soltar(grupos[inst]) end
+				inst.Visible = true
+			end
+			return false
+		end
+		task.spawn(function()
+			task.wait(); task.wait()                      -- primer dibujado, aún transparente
+			if g.fin then return end
+			g.tween = motionTween(g.marco, TweenInfo.new(dur, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
+				{ GroupTransparency = 0, Position = UDim2.fromOffset(0, 0) })
+			task.wait(dur + 0.05)
+			soltar(g)
+		end)
+		return true
+	end
+
+	-- alFinal se ejecuta con todo ya transparente (destruir, ocultar...).
+	function E.salir(lugar, dy, piezas, alFinal)
+		alFinal = alFinal or function() end
+		local visibles = {}
+		for _, inst in ipairs(piezas) do
+			if grupos[inst] and grupos[inst].saliendo then return end   -- ya se está cerrando
+			if inst.Parent and inst.Visible then visibles[#visibles + 1] = inst end
+		end
+		if #visibles == 0 or not ANIM.enabled or not lugar.Enabled then alFinal(); return end
+		local ok, g = pcall(agrupar, lugar, 0, 0, visibles)
+		if not ok then alFinal(); return end
+		g.saliendo = true
+		pcall(function() g.marco.Interactable = false end)   -- sin clics mientras se va
+		g.tween = motionTween(g.marco, TweenInfo.new(0.24, Enum.EasingStyle.Quad, Enum.EasingDirection.In),
+			{ GroupTransparency = 1, Position = UDim2.fromOffset(0, dy) })
+		task.delay(0.27, function()
+			if g.fin then return end                     -- se volvió a abrir a mitad
+			pcall(alFinal)
+			soltar(g)
+		end)
+	end
+
+	function E.cancelar(inst)                             -- la deja puesta, sin animar
+		if grupos[inst] then soltar(grupos[inst]) end
+	end
+
+	-- Todo lo que hay en pantalla, agrupado como en la entrada.
+	local function partes()
+		local lista = {}
+		local function anadir(capa, dy, filtro)
+			if not capa then return end
+			local p = {}
+			local function mirar(padre)
+				for _, ch in ipairs(padre:GetChildren()) do
+					if ch.Name == "NXEntrada" then
+						mirar(ch)
+					elseif ch:IsA("GuiObject") and ch.Visible and (not filtro or filtro(ch.Name)) then
+						p[#p + 1] = ch
+					end
+				end
+			end
+			mirar(capa)
+			if #p > 0 then lista[#lista + 1] = { capa, dy, p } end
+		end
+		local ventana = { main = true, WindowShadow = true, ResizeGrip = true }
+		anadir(gui, 16, function(n) return ventana[n] end)
+		anadir(gui, -12, function(n) return n == "PrismHUD" end)
+		anadir(gui, 0, function(n) return not ventana[n] and n ~= "PrismHUD" end)
+		anadir(_G.NXCapa.buscar("ListaJugadoresModerna"), 16)
+		anadir(_G.NXCapa.buscar("PrismBoard"), -12)
+		anadir(_G.NXCapa.buscar("NXAvisos"), -12)
+		return lista
+	end
+	function E.salirTodo(alFinal)
+		local lista = ANIM.enabled and gui.Enabled and partes() or {}
+		if #lista == 0 then alFinal(); return end
+		for i, p in ipairs(lista) do E.salir(p[1], p[2], p[3], i == 1 and alFinal or nil) end
+	end
+	function E.entrarTodo()
+		for _, p in ipairs(partes()) do E.entrar(p[1], p[2], 0.3, p[3]) end
 	end
 end
 
@@ -3916,7 +4118,7 @@ do
 	end
 	task.spawn(function()
 		local iconKey = getIconKey()
-		while not (_G.NXIcons and _G.NXIcons[iconKey] and _G.NXIcons[iconKey] ~= "") do if _G.NXAlive == false then return end; task.wait(0.1) end
+		if not _G.NXEsperaIcono(iconKey, bgImg) then return end
 		if bgImg and bgImg.Parent then
 			bgImg.Image = _G.NXIcons[iconKey]
 		end
@@ -3961,6 +4163,7 @@ end
 syncWindowShadow()
 track(main:GetPropertyChangedSignal("Size"):Connect(syncWindowShadow))
 track(main:GetPropertyChangedSignal("Position"):Connect(syncWindowShadow))
+_G.NXEntrada.esconder(1, 16, windowShadow, main)          -- el tirador se suma al crearse
 
 -- Header
 local header = Instance.new("Frame", main)
@@ -4066,10 +4269,7 @@ do
 	Shield.onChange(refreshShieldBtn)
 	onRepaint(refreshShieldBtn)
 	task.spawn(function()
-		while not (_G.NXIcons and _G.NXIcons.shield and _G.NXIcons.shield ~= "") do
-			if _G.NXAlive == false then return end
-			task.wait(0.1)
-		end
+		if not _G.NXEsperaIcono("shield", shieldIco) then return end
 		if shieldIco and shieldIco.Parent then
 			shieldIco.Image = _G.NXIcons.shield
 		end
@@ -4147,10 +4347,7 @@ do
 	_G.NXDS.press(closeBtn)
 	track(closeBtn.MouseButton1Click:Connect(function() NXWin.animatedClose() end))
 	task.spawn(function()
-		while not (_G.NXIcons and _G.NXIcons.close and _G.NXIcons.close ~= "") do
-			if _G.NXAlive == false then return end
-			task.wait(0.1)
-		end
+		if not _G.NXEsperaIcono("close", closeIco) then return end
 		if closeIco and closeIco.Parent then
 			closeIco.Image = _G.NXIcons.close
 		end
@@ -4185,12 +4382,10 @@ do
 	end
 
 	function NXWin.animatedClose()
-		if not ANIM.enabled then gui:Destroy(); return end
-		motionTween(windowShadow, TweenInfo.new(0.18), { ImageTransparency = 1 })
-		motionTween(introScale, TweenInfo.new(0.18, Enum.EasingStyle.Quad, Enum.EasingDirection.In), { Scale = 0.92 })
-		motionTween(main, TweenInfo.new(0.18, Enum.EasingStyle.Quad, Enum.EasingDirection.In), { BackgroundTransparency = 1 }, function()
-			gui:Destroy()
-		end)
+		if _G.NXEntrada.cerrando then return end
+		_G.NXEntrada.cerrando = true                      -- no entra nada más
+		_G.NXEntrada.salirTodo(function() gui:Destroy() end)
+		task.delay(1, function() if gui.Parent then gui:Destroy() end end)
 	end
 
 	function NXWin.toggleCollapse()
@@ -5131,9 +5326,7 @@ local function showLinkModal(url)
 	local escConn
 	local function closeLink()
 		if escConn then escConn:Disconnect(); escConn = nil end
-		motionTween(bScale, TweenInfo.new(0.14), { Scale = 0.88 })
-		motionTween(overlay, TweenInfo.new(0.14), { BackgroundTransparency = 1 })
-		task.delay(0.16, function() if overlay.Parent then overlay:Destroy() end end)
+		_G.NXEntrada.salir(gui, 0, { overlay }, function() overlay:Destroy() end)
 	end
 	escConn = track(UserInputService.InputBegan:Connect(function(input)
 		if input.KeyCode == Enum.KeyCode.Escape then closeLink() end
@@ -5294,9 +5487,7 @@ local function showNXWarning(warning)
 	local wEscConn
 	local function closeWarn()
 		if wEscConn then wEscConn:Disconnect(); wEscConn = nil end
-		motionTween(wScale, TweenInfo.new(0.14), { Scale = 0.88 })
-		motionTween(overlay, TweenInfo.new(0.14), { BackgroundTransparency = 1 })
-		task.delay(0.16, function() if overlay.Parent then overlay:Destroy() end end)
+		_G.NXEntrada.salir(gui, 0, { overlay }, function() overlay:Destroy() end)
 	end
 	wEscConn = track(UserInputService.InputBegan:Connect(function(input)
 		if input.KeyCode == Enum.KeyCode.Escape then closeWarn() end
@@ -5367,10 +5558,7 @@ local function showCharacterModal(userId, username)
 	local cmEscConn
 	local function closeModal()
 		if cmEscConn then cmEscConn:Disconnect(); cmEscConn = nil end
-		motionTween(scale, TweenInfo.new(0.13), { Scale = 0.85 })
-		motionTween(charShadow, TweenInfo.new(0.13), { ImageTransparency = 1 })
-		motionTween(overlay, TweenInfo.new(0.13), { BackgroundTransparency = 1 })
-		task.delay(0.15, function() if overlay and overlay.Parent then overlay:Destroy() end end)
+		_G.NXEntrada.salir(gui, 0, { overlay }, function() overlay:Destroy() end)
 	end
 	cmEscConn = track(UserInputService.InputBegan:Connect(function(input)
 		if input.KeyCode == Enum.KeyCode.Escape then closeModal() end
@@ -5490,6 +5678,7 @@ local function showCharacterModal(userId, username)
 	end
 	set2DKind("Avatar", sub2DButtons[1])
 	onRepaint(function()
+		if not overlay.Parent then return "dead" end   -- modal cerrado: se da de baja
 		if activeBtn and activeBtn.Parent then
 			for _, b in ipairs(sub2DButtons) do
 				b.BackgroundColor3 = C.surface
@@ -5717,10 +5906,7 @@ local function showMiniProfileCard(userId, fallback)
 	local mpEscConn
 	local function closeCard()
 		if mpEscConn then mpEscConn:Disconnect(); mpEscConn = nil end
-		motionTween(scale, TweenInfo.new(0.14), { Scale = 0.85 })
-		motionTween(miniShadow, TweenInfo.new(0.14), { ImageTransparency = 1 })
-		motionTween(overlay, TweenInfo.new(0.14), { BackgroundTransparency = 1 })
-		task.delay(0.16, function() if overlay and overlay.Parent then overlay:Destroy() end end)
+		_G.NXEntrada.salir(gui, 0, { overlay }, function() overlay:Destroy() end)
 	end
 	mpEscConn = track(UserInputService.InputBegan:Connect(function(input)
 		if input.KeyCode == Enum.KeyCode.Escape then closeCard() end
@@ -6639,10 +6825,7 @@ do
 		motionTween(esc, TweenInfo.new(0.18, Enum.EasingStyle.Quint, Enum.EasingDirection.Out), { Scale = 1 })
 
 		local function cerrar()
-			motionTween(velo, TweenInfo.new(0.15), { BackgroundTransparency = 1 })
-			motionTween(esc, TweenInfo.new(0.15), { Scale = 0.94 }, function()
-				if velo and velo.Parent then velo:Destroy() end
-			end)
+			_G.NXEntrada.salir(gui, 0, { velo }, function() velo:Destroy() end)
 		end
 		track(velo.MouseButton1Click:Connect(cerrar))
 
@@ -8441,22 +8624,16 @@ end
 
 -- ====================== JOIN TOAST · amigos · pantalla ======================
 -- Reemplaza la notificación nativa de Roblox "X se unió a ti".
--- Parent = gui (ScreenGui), posición = arriba-centro de la pantalla.
--- Estilo = botón "secondary" (C.surface bg, C.text, GothamBold) con glass.
+-- Mismo diseño glass que la bienvenida (lo dibuja _G.NXBienvenida, más abajo).
 -- Solo se dispara cuando un AMIGO se une al servidor.
 -- toast·join·nx·e5d07
 do
-	local activeJoinToast = nil
-	local joinTweens = {}
-	local TS = TweenService
-	local RunService = game:GetService("RunService")
-
 	local friendCache = {}
 	_G._nxFriendCache = friendCache
 
 	task.spawn(function()
 		pcall(function()
-			local pages = player:GetFriendsAsync()
+			local pages = Players:GetFriendsAsync(player.UserId)
 			while true do
 				for _, item in ipairs(pages:GetCurrentPage()) do
 					friendCache[item.Id] = true
@@ -8485,129 +8662,332 @@ do
 
 	_G.NXJoinToast = function(plr)
 		if not plr or not plr:IsA("Player") then return end
+		_G.NXBienvenida.amigo(plr)
+	end
 
-		for _, tw in ipairs(joinTweens) do
-			pcall(function() tw:Cancel() end)
+	-- Vive aquí (y no en la ventana de jugadores) para que cerrar esa ventana no
+	-- apague los avisos. Se pregunta a Roblox cada vez: la caché solo es respaldo.
+	track(Players.PlayerAdded:Connect(function(plr)
+		if plr == player then return end
+		task.spawn(function()
+			local ok, amigo = pcall(function() return player:IsFriendsWith(plr.UserId) end)
+			if not ok then amigo = friendCache[plr.UserId] end
+			if amigo then _G.NXJoinToast(plr) end
+		end)
+	end))
+end
+
+-- ====================== AVISOS GLASS · bienvenida y amigos ======================
+-- "Welcome <nombre>". El nombre sale de store.welcomeName (Ajustes) y, si está
+-- vacío, del DisplayName. Solo cambia este texto: la cuenta no se toca.
+do
+	local B = { MAX = 32 }
+	_G.NXBienvenida = B
+	local TextService = game:GetService("TextService")
+	local cola, ocupado, saltar = {}, false, false        -- se muestran de uno en uno
+	local fotos = {}
+
+	-- Capa propia, un nivel por encima del Analyzer: nada los tapa, ni sus modales.
+	_G.NXCapa.limpiar("NXAvisos")
+	local avisos = Instance.new("ScreenGui")
+	avisos.Name = "NXAvisos"
+	avisos.ResetOnSpawn = false
+	avisos.IgnoreGuiInset = true
+	avisos.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+	avisos.DisplayOrder = _G.NXCapa.TOPE + 1
+	avisos.Enabled = gui.Enabled
+	_G.NXCapa.montar(avisos)
+	track(gui:GetPropertyChangedSignal("Enabled"):Connect(function()
+		avisos.Enabled = gui.Enabled                      -- modo discreto
+		if not gui.Enabled then table.clear(cola); saltar = true end
+	end))
+	gui.AncestryChanged:Connect(function(_, padre)        -- sin track: cleanupAll la cortaría antes
+		if not padre then table.clear(cola); saltar = true; avisos:Destroy() end
+	end)
+
+	-- Una sola línea, sin espacios sobrantes y con tope de caracteres (UTF-8).
+	function B.limpiar(txt)
+		if type(txt) ~= "string" or not utf8.len(txt) then return "" end
+		txt = txt:gsub("%c+", " "):gsub("^%s+", ""):gsub("%s+$", "")
+		if utf8.len(txt) > B.MAX then
+			txt = txt:sub(1, utf8.offset(txt, B.MAX + 1) - 1):gsub("%s+$", "")
 		end
-		joinTweens = {}
-		if activeJoinToast and activeJoinToast.Parent then
-			activeJoinToast:Destroy()
-		end
-		activeJoinToast = nil
+		return txt
+	end
+	function B.original()
+		return player.DisplayName ~= "" and player.DisplayName or player.Name
+	end
+	function B.nombre()
+		local n = B.limpiar(store.welcomeName)
+		return n ~= "" and n or B.original()
+	end
 
-		local displayName = plr.DisplayName or plr.Name
-		local userId = plr.UserId
-		local thumbUrl = ("rbxthumb://type=AvatarHeadShot&id=%d&w=150&h=150"):format(userId)
-
-		local nxt = _G.NXTheme
-		local isGlow = nxt and nxt.isGlow and nxt.isGlow()
-
-		local toast = Instance.new("Frame")
-		toast.Name = "NXJoinToast"
-		toast.Size = UDim2.new(0, 320, 0, 50)
-		toast.AnchorPoint = Vector2.new(0.5, 0)
-		toast.Position = UDim2.new(0.5, 0, 0, -60)
-		toast.BorderSizePixel = 0
-		toast.ZIndex = 9999
-		toast.ClipsDescendants = true
-
-		toast.BackgroundColor3 = C.card
-		toast.BackgroundTransparency = 0
-		themed(toast, "BackgroundColor3", "card")
-
-		Instance.new("UICorner", toast).CornerRadius = UDim.new(0, 23)
-
-		local tStroke = Instance.new("UIStroke", toast)
-		tStroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
-		tStroke.Thickness = 1.5
-		tStroke.Color = C.accent
-		tStroke.Transparency = 0.2
-		themed(tStroke, "Color", "accent")
-
-		local strokeGrad
-		if isGlow then
-			strokeGrad = Instance.new("UIGradient", tStroke)
-			strokeGrad.Color = ColorSequence.new({
-				ColorSequenceKeypoint.new(0.00, Color3.fromRGB(180, 180, 190)),
-				ColorSequenceKeypoint.new(0.15, Color3.fromRGB(220, 220, 230)),
-				ColorSequenceKeypoint.new(0.30, Color3.fromRGB(255, 255, 255)),
-				ColorSequenceKeypoint.new(0.45, Color3.fromRGB(220, 220, 230)),
-				ColorSequenceKeypoint.new(1.00, Color3.fromRGB(180, 180, 190)),
-			})
-			if type(strokeGrads) == "table" then
-				table.insert(strokeGrads, strokeGrad)
-			else
-				_G._nxPendingGrads = _G._nxPendingGrads or {}
-				table.insert(_G._nxPendingGrads, strokeGrad)
-			end
-		end
-
-		local AV = 36
-		local avatarFrame = Instance.new("Frame", toast)
-		avatarFrame.Name = "AvatarMask"
-		avatarFrame.Size = UDim2.fromOffset(AV, AV)
-		avatarFrame.AnchorPoint = Vector2.new(0, 0.5)
-		avatarFrame.Position = UDim2.new(0, 9, 0.5, 0)
-		avatarFrame.BackgroundColor3 = Color3.fromRGB(0, 0, 0)
-		avatarFrame.BackgroundTransparency = 0.5
-		avatarFrame.ZIndex = toast.ZIndex + 1
-		avatarFrame.ClipsDescendants = true
-		Instance.new("UICorner", avatarFrame).CornerRadius = UDim.new(1, 0)
-
-		local avatarImg = Instance.new("ImageLabel", avatarFrame)
-		avatarImg.Size = UDim2.fromScale(1, 1)
-		avatarImg.BackgroundTransparency = 1
-		avatarImg.Image = thumbUrl
-		avatarImg.ScaleType = Enum.ScaleType.Crop
-		avatarImg.ImageTransparency = 0
-		avatarImg.ZIndex = toast.ZIndex + 1
-
-		local avStroke = Instance.new("UIStroke", avatarFrame)
-		avStroke.Thickness = 1.5
-		avStroke.Color = C.accent
-		avStroke.Transparency = 0.2
-		themed(avStroke, "Color", "accent")
-
-		local textX = 9 + AV + 8
-		local lbl = Instance.new("TextLabel", toast)
-		lbl.Size = UDim2.new(1, -(textX + 14), 1, 0)
-		lbl.Position = UDim2.new(0, textX, 0, 0)
-		lbl.BackgroundTransparency = 1
-		lbl.Font = Enum.Font.GothamBold
-		lbl.TextSize = 13
-		lbl.TextColor3 = C.text
-		lbl.TextTransparency = 0
-		lbl.Text = displayName .. " se unió"
-		lbl.TextXAlignment = Enum.TextXAlignment.Left
-		lbl.TextTruncate = Enum.TextTruncate.AtEnd
-		lbl.ZIndex = toast.ZIndex + 1
-		themed(lbl, "TextColor3", "text")
-
-		toast.Parent = gui
-		activeJoinToast = toast
-
-		local expandInfo = TweenInfo.new(0.38, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
-		local tw1 = TS:Create(toast, expandInfo, { Position = UDim2.new(0.5, 0, 0, 12) })
-		tw1:Play()
-		joinTweens[#joinTweens + 1] = tw1
-
-		task.delay(3.5, function()
-			if activeJoinToast ~= toast then return end
-			local fadeOut = TweenInfo.new(0.22, Enum.EasingStyle.Quad, Enum.EasingDirection.In)
-			TS:Create(lbl, fadeOut, { TextTransparency = 1 }):Play()
-			TS:Create(avatarImg, fadeOut, { ImageTransparency = 1 }):Play()
-
-			task.delay(0.2, function()
-				if activeJoinToast ~= toast then return end
-				local shrink = TweenInfo.new(0.3, Enum.EasingStyle.Quint, Enum.EasingDirection.In)
-				local tw5 = TS:Create(toast, shrink, { Position = UDim2.new(0.5, 0, 0, -60) })
-				tw5:Play()
-				task.delay(0.35, function()
-					if activeJoinToast == toast then activeJoinToast = nil end
-					if toast and toast.Parent then toast:Destroy() end
-					joinTweens = {}
+	-- Foto de perfil: espera (poco) a que Roblox la tenga lista y la precarga, para
+	-- que el aviso no entre con el hueco vacío.
+	local function foto(id)
+		if fotos[id] then return fotos[id] end
+		local url = ("rbxthumb://type=AvatarHeadShot&id=%d&w=150&h=150"):format(id)
+		local hecho = false
+		task.spawn(function()
+			for i = 1, 3 do
+				local ok, img, lista = pcall(function()
+					return Players:GetUserThumbnailAsync(id, Enum.ThumbnailType.HeadShot, Enum.ThumbnailSize.Size150x150)
 				end)
+				if ok and type(img) == "string" and img ~= "" and lista then
+					url = img
+					fotos[id] = img
+					break
+				end
+				if i < 3 then task.wait(0.4) end
+			end
+			pcall(function()
+				local img = Instance.new("ImageLabel")
+				img.Image = url
+				game:GetService("ContentProvider"):PreloadAsync({ img })
+				img:Destroy()
 			end)
+			hecho = true
+		end)
+		local t0 = os.clock()
+		while not hecho and os.clock() - t0 < 2 do task.wait(0.05) end
+		return url
+	end
+
+	-- a = { texto, sub (opcional), id }
+	local function dibujar(a, imagen)
+		local texto, sub = a.texto, a.sub
+		local ALTO, AV, MARGEN, TX = 64, 42, 24, 66
+		local function medir(txt, tam, fuente)
+			local ok, x = pcall(function()
+				return TextService:GetTextSize(txt, tam, fuente, Vector2.new(9999, 100)).X
+			end)
+			return ok and x or 180
+		end
+		local medida = medir(texto, 17, Enum.Font.GothamBold)
+		if sub then medida = math.max(medida, medir(sub, 12, Enum.Font.GothamMedium)) end
+		local cam = workspace.CurrentCamera
+		local tope = math.max(200, math.min(440, ((cam and cam.ViewportSize.X) or 1280) - 48))
+		local ancho = math.clamp(math.ceil(medida) + TX + 26, math.min(240, tope), tope)
+
+		-- El grupo lleva margen para que quepan la sombra y el resplandor.
+		local raiz = Instance.new("CanvasGroup")
+		raiz.Name = "Aviso"
+		raiz.AnchorPoint = Vector2.new(0.5, 0)
+		raiz.Size = UDim2.fromOffset(ancho + MARGEN * 2, ALTO + MARGEN * 2)
+		raiz.Position = UDim2.new(0.5, 0, 0, -36)
+		raiz.BackgroundTransparency = 1
+		raiz.GroupTransparency = 1
+
+		local function halo(nombre, rol, transp, extra, dy)
+			local h = Instance.new("ImageLabel")
+			h.Name = nombre
+			h.BackgroundTransparency = 1
+			h.Image = "rbxassetid://6014261993"
+			h.ScaleType = Enum.ScaleType.Slice
+			h.SliceCenter = Rect.new(49, 49, 450, 450)
+			h.ImageTransparency = transp
+			h.AnchorPoint = Vector2.new(0.5, 0.5)
+			h.Position = UDim2.new(0.5, 0, 0.5, dy)
+			h.Size = UDim2.fromOffset(ancho + extra, ALTO + extra)
+			h.ZIndex = 1
+			if rol then themed(h, "ImageColor3", rol) else h.ImageColor3 = Color3.new(0, 0, 0) end
+			h.Parent = raiz
+			return h
+		end
+		halo("Sombra", nil, 0.45, 34, 4)
+		local luz = halo("Resplandor", "accent", 0.55, 44, 0)
+
+		local function capa(nombre, z, transp, padre)
+			local f = Instance.new("Frame")
+			f.Name = nombre
+			f.BorderSizePixel = 0
+			f.BackgroundTransparency = transp
+			f.ZIndex = z
+			f.Parent = padre
+			return f
+		end
+		local function redondo(inst, radio) Instance.new("UICorner", inst).CornerRadius = radio end
+		local function degradado(inst, giro, puntos)      -- opacidad por tramos
+			local g = Instance.new("UIGradient", inst)
+			g.Rotation = giro
+			local k = {}
+			for i, p in ipairs(puntos) do k[i] = NumberSequenceKeypoint.new(p[1], p[2]) end
+			g.Transparency = NumberSequence.new(k)
+			return g
+		end
+		local BLANCO = Color3.new(1, 1, 1)
+
+		-- Cristal: base translúcida del tema.
+		local vidrio = capa("Vidrio", 2, 0.18, raiz)
+		vidrio.Position = UDim2.fromOffset(MARGEN, MARGEN)
+		vidrio.Size = UDim2.fromOffset(ancho, ALTO)
+		themed(vidrio, "BackgroundColor3", "card")
+		redondo(vidrio, UDim.new(0, 18))
+
+		-- Luz que baña la esquina superior y reflejo que cruza una sola vez. Son
+		-- degradados sobre capas redondeadas: nunca se salen de las esquinas.
+		local brillo = capa("Brillo", 3, 0, vidrio)
+		brillo.Size = UDim2.fromScale(1, 1)
+		brillo.BackgroundColor3 = BLANCO
+		redondo(brillo, UDim.new(0, 18))
+		degradado(brillo, 60, { { 0, 0.80 }, { 0.45, 0.96 }, { 1, 1 } })
+		local reflejo = capa("Reflejo", 4, 0, vidrio)
+		reflejo.Size = UDim2.fromScale(1, 1)
+		reflejo.BackgroundColor3 = BLANCO
+		redondo(reflejo, UDim.new(0, 18))
+		local barrido = degradado(reflejo, 20, { { 0, 1 }, { 0.42, 1 }, { 0.5, 0.78 }, { 0.58, 1 }, { 1, 1 } })
+		barrido.Offset = Vector2.new(-1, 0)
+
+		-- Borde iluminado: la luz recorre el contorno mientras está visible.
+		local borde = Instance.new("UIStroke", vidrio)
+		borde.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+		borde.Thickness = 1.4
+		themed(borde, "Color", "accent")
+		local giro = degradado(borde, 35, { { 0, 0 }, { 0.35, 0.55 }, { 0.65, 0.8 }, { 1, 0.15 } })
+
+		-- Filo especular superior.
+		local filo = capa("Filo", 5, 0, vidrio)
+		filo.AnchorPoint = Vector2.new(0.5, 0)
+		filo.Position = UDim2.new(0.5, 0, 0, 1)
+		filo.Size = UDim2.new(1, -36, 0, 1)
+		filo.BackgroundColor3 = BLANCO
+		degradado(filo, 0, { { 0, 1 }, { 0.5, 0.25 }, { 1, 1 } })
+
+		local avatar = Instance.new("ImageLabel")
+		avatar.Name = "Avatar"
+		avatar.AnchorPoint = Vector2.new(0, 0.5)
+		avatar.Position = UDim2.new(0, 12, 0.5, 0)
+		avatar.Size = UDim2.fromOffset(AV, AV)
+		avatar.BorderSizePixel = 0
+		avatar.Image = imagen
+		avatar.ZIndex = 6
+		themed(avatar, "BackgroundColor3", "surface")
+		redondo(avatar, UDim.new(1, 0))
+		local aro = Instance.new("UIStroke", avatar)
+		aro.Thickness = 1.5
+		themed(aro, "Color", "accent")
+		avatar.Parent = vidrio
+
+		local function linea(nombre, txt, tam, fuente, rol, y, alto)
+			local lbl = Instance.new("TextLabel")
+			lbl.Name = nombre
+			lbl.BackgroundTransparency = 1
+			lbl.Position = UDim2.fromOffset(TX, y)
+			lbl.Size = UDim2.new(1, -(TX + 18), 0, alto)
+			lbl.Font = fuente
+			lbl.TextSize = tam
+			lbl.TextXAlignment = Enum.TextXAlignment.Left
+			lbl.TextTruncate = Enum.TextTruncate.AtEnd
+			lbl.Text = txt
+			lbl.ZIndex = 6
+			themed(lbl, "TextColor3", rol)
+			lbl.Parent = vidrio
+		end
+		linea("Texto", texto, 17, Enum.Font.GothamBold, "text", sub and 12 or 0, sub and 22 or ALTO)
+		if sub then linea("Usuario", sub, 12, Enum.Font.GothamMedium, "subtext", 35, 16) end
+		raiz.Parent = avisos
+
+		-- Entrada suave, sin rebote. Con las animaciones apagadas aparece quieta.
+		motionTween(raiz, TweenInfo.new(0.5, Enum.EasingStyle.Quint, Enum.EasingDirection.Out),
+			{ GroupTransparency = 0, Position = UDim2.new(0.5, 0, 0, -12) })
+		if ANIM.enabled then
+			motionTween(giro, TweenInfo.new(5.6, Enum.EasingStyle.Linear), { Rotation = 395 })
+			motionTween(luz, TweenInfo.new(1.6, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut), { ImageTransparency = 0.35 })
+			task.delay(0.45, function()
+				if raiz.Parent then
+					motionTween(barrido, TweenInfo.new(1.1, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut), { Offset = Vector2.new(1, 0) })
+				end
+			end)
+		end
+		return raiz
+	end
+
+	-- Un aviso termina de salir antes de que entre el siguiente: nunca comparten
+	-- sitio ni compiten por las mismas propiedades.
+	local function procesar()
+		if ocupado or not B.listo then return end         -- la bienvenida va primero
+		ocupado = true
+		task.spawn(function()
+			while #cola > 0 and gui.Parent do
+				local a = table.remove(cola, 1)
+				saltar = false
+				local imagen = foto(a.id)
+				local raiz
+				if gui.Enabled and avisos.Parent and not saltar and not _G.NXEntrada.cerrando and (not a.plr or a.plr.Parent) then
+					local ok, res = pcall(dibujar, a, imagen)
+					B.visto = true
+					if ok then raiz = res else warn("[NX Analyzer] Aviso: " .. tostring(res)) end
+				end
+				-- "Probar" justo mientras cargaba la foto: el amigo espera su turno.
+				if not raiz and saltar and a.plr and gui.Enabled then
+					table.insert(cola, math.min(2, #cola + 1), a)
+				end
+				if raiz then
+					local t0 = os.clock()
+					while raiz.Parent and not saltar and os.clock() - t0 < (#cola > 0 and 2.8 or 4.8) do
+						task.wait(0.05)
+					end
+					if raiz.Parent and gui.Enabled then
+						motionTween(raiz, TweenInfo.new(0.32, Enum.EasingStyle.Quad, Enum.EasingDirection.In),
+							{ GroupTransparency = 1, Position = UDim2.new(0.5, 0, 0, -36) })
+						if ANIM.enabled then task.wait(0.36) end
+					end
+					raiz:Destroy()
+				end
+			end
+			ocupado = false
+		end)
+	end
+
+	function B.mostrar()
+		for i = #cola, 1, -1 do                           -- pulsar "Probar" varias veces no acumula
+			if not cola[i].plr then table.remove(cola, i) end
+		end
+		table.insert(cola, 1, { texto = "Welcome " .. B.nombre(), id = player.UserId })
+		saltar = true                                     -- si hay uno en pantalla, sale ya
+		procesar()
+	end
+
+	-- Amigo que entra: nombre visible, @usuario y foto, del propio objeto Player.
+	function B.amigo(plr)
+		if not gui.Enabled or #cola >= 5 then return end
+		for _, a in ipairs(cola) do if a.plr == plr then return end end
+		local nombre = plr.DisplayName ~= "" and plr.DisplayName or plr.Name
+		cola[#cola + 1] = { texto = nombre .. " se unió", sub = "@" .. plr.Name, id = plr.UserId, plr = plr }
+		procesar()
+	end
+
+	-- Al iniciar: primero la bienvenida y después cada ventana por turno.
+	if store.welcomeOn ~= false then task.spawn(foto, player.UserId) end   -- la foto se adelanta durante la carga
+	function B.iniciar()
+		local E = _G.NXEntrada
+		task.spawn(function()
+			local desde = os.clock()
+			while not gui.Enabled and os.clock() - desde < 12 do task.wait(0.1) end   -- intro
+			task.wait(0.2)
+			-- El resto del script aún puede estar cargando: se espera a que los
+			-- fotogramas se estabilicen para que la entrada no vaya a saltos.
+			local fluidos, t0 = 0, os.clock()
+			while fluidos < 8 and os.clock() - t0 < 2 do
+				fluidos = (task.wait() or 0) < 0.05 and fluidos + 1 or 0
+			end
+			B.listo = true
+			if store.welcomeOn ~= false and gui.Parent and gui.Enabled then
+				B.mostrar()
+				t0 = os.clock()
+				while not B.visto and gui.Enabled and os.clock() - t0 < 3 do task.wait(0.05) end
+				if ANIM.enabled then task.wait(0.55) end
+			end
+			for i = 1, 4 do
+				local f = E.fases[i]
+				if f and gui.Parent and not E.cerrando then
+					E.fases[i] = nil
+					if E.entrar(f[1].Parent, f.dy, 0.45, f) then task.wait(0.4) end
+				end
+			end
+			if E.cerrando then return end
+			E.terminar()
+			procesar()
 		end)
 	end
 end
@@ -8651,8 +9031,8 @@ local function render(data, skipEntrance)
 		local n = 0
 		for i = 1, #repaintExtra do
 			local fn = repaintExtra[i]
-			local ok = pcall(fn)
-			if ok then
+			local ok, ret = pcall(fn)
+			if ok and ret ~= "dead" then             -- mismo criterio que repaint()
 				n = n + 1
 				repaintExtra[n] = fn
 			end
@@ -10422,8 +10802,65 @@ do
 		store.opsec ~= false, 5, function(on)
 			store.opsec = on
 			saveStore()
-			_G._NXHttp.cache = {}; _G._NXHttp.n = 0   -- no reutilizar respuestas del otro modo
+			_G._NXHttp.cache = {}; _G._NXHttp.n = 0; _G._NXHttp.bytes = 0   -- no reutilizar respuestas del otro modo
 		end)
+end
+
+-- ====================== AJUSTES · NOTIFICACIÓN DE BIENVENIDA ======================
+do
+	local DS, B = _G.NXDS, _G.NXBienvenida
+	local card = DS.makeToggleRow(settingsScroll,
+		"Notificación de bienvenida",
+		"Saludo al iniciar. Escribe el nombre que quieres ver o déjalo vacío para usar tu DisplayName. No cambia tu nombre en Roblox.",
+		store.welcomeOn ~= false, 3, function(on)
+			store.welcomeOn = on
+			saveStore()
+		end)
+	local fila = Instance.new("Frame", card)
+	fila.LayoutOrder = 3
+	fila.Size = UDim2.new(1, 0, 0, DS.h.button)
+	fila.BackgroundTransparency = 1
+
+	local caja = Instance.new("TextBox", fila)
+	caja.Name = "NombreBienvenida"
+	caja.Size = UDim2.new(1, -118, 1, 0)
+	caja.BorderSizePixel = 0
+	caja.Font = Enum.Font.Gotham
+	caja.TextSize = DS.text.md
+	caja.TextXAlignment = Enum.TextXAlignment.Left
+	caja.TextTruncate = Enum.TextTruncate.AtEnd
+	caja.ClearTextOnFocus = false
+	caja.PlaceholderText = B.original()
+	caja.Text = B.limpiar(store.welcomeName)
+	themed(caja, "BackgroundColor3", "input")
+	themed(caja, "TextColor3", "text")
+	themed(caja, "PlaceholderColor3", "subtext")
+	Instance.new("UICorner", caja).CornerRadius = DS.corner.sm
+	local pad = Instance.new("UIPadding", caja)
+	pad.PaddingLeft = UDim.new(0, 10); pad.PaddingRight = UDim.new(0, 10)
+	local st = Instance.new("UIStroke", caja)
+	st.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+	st.Transparency = 0.3
+	themed(st, "Color", "border")
+
+	local function guardar()
+		local n = B.limpiar(caja.Text)
+		caja.Text = n
+		if n == "" then n = nil end
+		if store.welcomeName ~= n then
+			store.welcomeName = n
+			saveStore()
+		end
+	end
+	caja.FocusLost:Connect(guardar)
+
+	local probar = DS.makeButton(fila, "Probar", "primary", { size = UDim2.new(0, 110, 1, 0) })
+	probar.AnchorPoint = Vector2.new(1, 0)
+	probar.Position = UDim2.new(1, 0, 0, 0)
+	probar.MouseButton1Click:Connect(function()
+		guardar()
+		B.mostrar()
+	end)
 end
 
 -- ====================== REPARAR RPA ======================
@@ -12630,6 +13067,7 @@ do
 	track(main:GetPropertyChangedSignal("Position"):Connect(syncResizeGrip))
 	track(main:GetPropertyChangedSignal("Size"):Connect(syncResizeGrip))
 end
+_G.NXEntrada.esconder(1, 16, windowShadow, main, resizeGrip)
 do
 	-- Icono curvo: un CÍRCULO (Frame con UICorner completo) solo con borde
 	-- (UIStroke, sin relleno), centrado en la esquina del grip. El grip recorta
@@ -13107,6 +13545,7 @@ do
                     local id = m.id and tostring(m.id) or nil
                     if id then shownSession[id] = true; if m.once then markSeen(id) end end
                     do
+                        while _G.NXEntrada.activa and gui.Parent do task.wait(0.2) end   -- tras la entrada
                         pcall(showToast, {
                             type = m.type, title = m.title, body = m.body, image = m.image,
                             duration = tonumber(m.duration) or CONFIG.DEFAULT_DURATION,
@@ -13284,10 +13723,7 @@ do
     }
 
     task.spawn(function()
-        while not (_G.NXIcons and _G.NXIcons.logo_nx and _G.NXIcons.logo_nx ~= "") do
-            if _G.NXAlive == false then return end
-            task.wait(0.1)
-        end
+        if not _G.NXEsperaIcono("logo_nx") then return end
         CONFIG.CIRCLE_LOGO_IMAGE = _G.NXIcons.logo_nx
     end)
 
@@ -14008,12 +14444,9 @@ Animations.luxe = {
         else
             circleIcon.Visible = false
             task.spawn(function()
-                while not (CONFIG.CIRCLE_LOGO_IMAGE and CONFIG.CIRCLE_LOGO_IMAGE ~= "") do
-                    if _G.NXAlive == false then return end
-                    task.wait(0.3)
-                end
+                if not _G.NXEsperaIcono("logo_nx", circleIcon) then return end
                 if circleIcon and circleIcon.Parent then
-                    circleIcon.Image = CONFIG.CIRCLE_LOGO_IMAGE
+                    circleIcon.Image = _G.NXIcons.logo_nx
                     circleIcon.Visible = true
                     if circleFallback and circleFallback.Parent then
                         circleFallback.Visible = false
@@ -14110,6 +14543,74 @@ Animations.luxe = {
         end
     end
 
+    -- ENTRADA: los tags aparecen de uno en uno (primero el más cercano) cuando ya
+    -- entraron las ventanas, con el mismo fundido y deslizamiento. El contenido pasa a
+    -- un grupo temporal, así no se tocan ni la pill, ni el círculo, ni su transición.
+    TagManager.cola = {}
+
+    function TagManager.soltar(ctx)
+        local marco = ctx._marco
+        if not marco then return end
+        ctx._marco = nil
+        for _, ch in ipairs(marco:GetChildren()) do
+            pcall(function() ch.Parent = ctx.billboard end)
+        end
+        marco:Destroy()
+    end
+
+    function TagManager.mostrar(ctx)
+        if not NXHeadTags._anim or not ctx.billboard.Parent or not ctx.billboard.Enabled then
+            TagManager.soltar(ctx)
+            return false
+        end
+        motionTween(ctx._marco, TweenInfo.new(0.45, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
+            { GroupTransparency = 0, Position = UDim2.fromOffset(0, 0) })
+        task.delay(0.5, TagManager.soltar, ctx)
+        return true
+    end
+
+    function TagManager.siguiente()                  -- saca de la cola el más cercano
+        local cam = workspace.CurrentCamera
+        local mejor, minima = 1, math.huge
+        for i, ctx in ipairs(TagManager.cola) do
+            local ok, d = pcall(function() return (cam.CFrame.Position - ctx.adornee.Position).Magnitude end)
+            if ok and d < minima then mejor, minima = i, d end
+        end
+        return table.remove(TagManager.cola, mejor)
+    end
+
+    function TagManager.entrada(ctx)
+        if ctx._marco then return end                -- ya está esperando su turno
+        local ok, marco = pcall(Instance.new, "CanvasGroup")
+        if not ok then return end
+        marco.Name = "Entrada"
+        marco.BackgroundTransparency = 1
+        marco.BorderSizePixel = 0
+        marco.Size = UDim2.fromScale(1, 1)
+        marco.Position = UDim2.fromOffset(0, 10)
+        marco.GroupTransparency = 1
+        for _, ch in ipairs(ctx.billboard:GetChildren()) do ch.Parent = marco end
+        marco.Parent = ctx.billboard
+        ctx._marco = marco
+        table.insert(TagManager.cola, ctx)
+        if TagManager.mostrando then return end
+        TagManager.mostrando = true
+        task.spawn(function()
+            local E = _G.NXEntrada
+            while E and E.activa and NXHeadTags._running do task.wait(0.1) end
+            task.wait(0.15)
+            while #TagManager.cola > 0 do
+                -- Con muchos tags el ritmo se acelera para no alargar la entrada.
+                local pausa = math.min(0.12, 1.5 / #TagManager.cola)
+                local sig = TagManager.siguiente()
+                local bien, animado = pcall(TagManager.mostrar, sig)
+                if not bien then pcall(TagManager.soltar, sig) end
+                if bien and animado then task.wait(pausa) end
+            end
+            TagManager.mostrando = false
+        end)
+    end
+
     function TagManager:apply(player)
         -- Parado = no se crea nada. Una descarga o refresco que termina DESPUÉS
         -- de Stop() llegaba aquí y dejaba un tag suelto que ya nadie borraba.
@@ -14142,6 +14643,7 @@ Animations.luxe = {
         -- REUSE: same tag, just point the existing billboard at the new head.
         if ctx and tagSignature(ctx.tag) == tagSignature(tag) then
             ctx.billboard.Adornee = head
+            if not ctx.billboard.Enabled then TagManager.entrada(ctx) end   -- reaparición
             ctx.billboard.Enabled = true
             ctx.adornee = head
             if ctx.username then
@@ -14162,6 +14664,8 @@ Animations.luxe = {
         for _, viejo in ipairs(cont:GetChildren()) do
             if viejo.Name == newCtx.billboard.Name then viejo:Destroy() end
         end
+        -- Si solo cambió el tag, se sustituye en el sitio sin repetir la entrada.
+        if not ctx or ctx._marco then TagManager.entrada(newCtx) end
         newCtx.billboard.Parent  = cont
         self.active[player] = newCtx
     end
@@ -14306,7 +14810,7 @@ Animations.luxe = {
             local c = Instance.new("UICorner", m); c.Name = "C"
             local k = Instance.new("UIStroke", m)
             k.Color = Color3.fromRGB(255, 255, 255); k.Thickness = 1; k.Transparency = 0.5
-            m.Parent = ctx.billboard
+            m.Parent = ctx._marco or ctx.billboard
             ctx._morph = m
         end
         local mc = m:FindFirstChild("C")
@@ -14398,9 +14902,14 @@ Animations.luxe = {
     local tagFrameSkip = 0
     local function startLoop()
         if renderConn then return end
+        local acumulado = 0
         renderConn = RunService.RenderStepped:Connect(function(dt)
-            -- Cada frame (antes 1 de cada 3 => saltos). dt/3 conserva la velocidad percibida.
-            dt = dt / 3
+            -- 10 revisiones por segundo: aquí solo se mira la distancia y si la cabeza
+            -- sigue ahí; las transiciones van por tween. Si se reactivan GLOW_ALL o
+            -- CIRCLE_GLOW_BREATHE hay que volver a cada frame.
+            acumulado = acumulado + dt
+            if acumulado < 0.1 then return end
+            dt, acumulado = acumulado / 3, 0         -- /3 conserva la velocidad percibida
             local cam = workspace.CurrentCamera
             local camPos = cam and cam.CFrame.Position
             for _, ctx in pairs(TagManager.active) do
@@ -14418,6 +14927,7 @@ Animations.luxe = {
                         if head then
                             ctx.adornee           = head
                             ctx.billboard.Adornee = head
+                            if not ctx.billboard.Enabled then TagManager.entrada(ctx) end
                             ctx.billboard.Enabled = true
                         else
                             ctx.billboard.Enabled = false   -- aún sin cabeza: self-heal
@@ -14509,15 +15019,18 @@ Animations.luxe = {
     -- DATABASE REFRESH LOOP  (download once, retry on failure, refresh on timer)
     --==========================================================================
     local function startRefreshLoop()
+        -- Turno: al apagar y encender los tags, el bucle anterior se retira solo.
+        NXHeadTags._turno = (NXHeadTags._turno or 0) + 1
+        local turno = NXHeadTags._turno
         task.spawn(function()
-            while NXHeadTags._running do
+            while NXHeadTags._running and NXHeadTags._turno == turno do
                 if not TagDatabase._loaded then
                     TagDatabase:Load(false)
                     TagManager:refreshAll()
                     task.wait(CONFIG.RETRY_INTERVAL)
                 elseif CONFIG.REFRESH_INTERVAL > 0 then
                     task.wait(CONFIG.REFRESH_INTERVAL)
-                    if NXHeadTags._running then
+                    if NXHeadTags._running and NXHeadTags._turno == turno then
                         TagDatabase:Load(true)
                         TagManager:refreshAll()
                     end
@@ -14956,6 +15469,7 @@ end)()
 		themed(hud, "BackgroundColor3", "bg")
 		hud.BackgroundTransparency = (_G.NXTheme and _G.NXTheme.isGlow and _G.NXTheme.isGlow()) and 0.3 or 0.1
 		hud.BorderSizePixel = 0
+		_G.NXEntrada.esconder(3, -12, hud)
 		hud.Parent = gui
 		local hc = Instance.new("UICorner", hud); hc.CornerRadius = UDim.new(0, 10)
 		local hs = Instance.new("UIStroke", hud)
@@ -14971,6 +15485,7 @@ end)()
 			ColorSequenceKeypoint.new(1.00, Color3.fromRGB(180, 180, 190)),
 		})
 		track(RunService.Heartbeat:Connect(function(dt)
+		if not gui.Enabled or not ANIM.enabled then return end
 		if hudGlowGrad and hud.Parent then
 			hudGlowGrad.Rotation = (hudGlowGrad.Rotation + dt * 20) % 360
 		end
@@ -15094,10 +15609,7 @@ end)()
 			img.ImageColor3 = C.accent
 			themed(img, "ImageColor3", "accent")
 			task.spawn(function()
-				while not (_G.NXIcons and _G.NXIcons.username and _G.NXIcons.username ~= "") do
-					if _G.NXAlive == false then return end
-					task.wait(0.1)
-				end
+				if not _G.NXEsperaIcono("username", img) then return end
 				if img and img.Parent then img.Image = _G.NXIcons.username end
 			end)
 		end)
@@ -15116,10 +15628,7 @@ end)()
 			img.ImageColor3 = C.accent
 			themed(img, "ImageColor3", "accent")
 			task.spawn(function()
-				while not (_G.NXIcons and _G.NXIcons.wifi and _G.NXIcons.wifi ~= "") do
-					if _G.NXAlive == false then return end
-					task.wait(0.1)
-				end
+				if not _G.NXEsperaIcono("wifi", img) then return end
 				if img and img.Parent then img.Image = _G.NXIcons.wifi end
 			end)
 		end)
@@ -15207,10 +15716,7 @@ end)()
 		divider()
 		local discBtn = iconButton(nil, DISCORD_LOGO_ID, openDiscord, nil, drawBubble)  -- fondo del tema (sin bloque morado)
 		task.spawn(function()
-			while not (_G.NXIcons and _G.NXIcons.discord and _G.NXIcons.discord ~= "") do
-				if _G.NXAlive == false then return end
-				task.wait(0.1)
-			end
+			if not _G.NXEsperaIcono("discord", discBtn) then return end
 			if discBtn and discBtn.Parent then
 				local existing = discBtn:FindFirstChildOfClass("ImageLabel")
 				if not existing then
@@ -15785,6 +16291,7 @@ end)()
 		pcall(saveStore)
 		NXIntro.play()
 	end
+	_G.NXBienvenida.iniciar()
 end)()
 
 -- ╔══════════════════════════════════════════════════════════════════════╗
@@ -15935,6 +16442,7 @@ end)()
 		return f
 	end
 	local panel = tarjeta("Panel", CAPA.tabla)
+	_G.NXEntrada.esconder(4, -12, panel)
 
 	local titulo = texto(panel, 13, Enum.Font.GothamBold, "text")
 	titulo.Position = UDim2.fromOffset(12, 0)
@@ -16021,8 +16529,12 @@ end)()
 	local menuFilaY, menuTween = 0, nil                   -- Y de la fila dentro de la lista
 	local function colocarMenu(entrada)
 		if menuTween then menuTween:Cancel(); menuTween = nil end
-		menu.Visible = menuDe ~= nil
-		if not menuDe then return end
+		if not menuDe then
+			_G.NXEntrada.salir(board, 0, { menu }, function() menu.Visible = false end)
+			return
+		end
+		_G.NXEntrada.cancelar(menu)                       -- reabierto mientras se cerraba
+		menu.Visible = true
 		local alto = MENU_CAB + (acciones[2].Visible and #acciones or 1) * OPCION + 4
 		local arriba = panel.Position.Y.Offset
 		local y = arriba + math.clamp(CABECERA + menuFilaY - lista.CanvasPosition.Y,
@@ -16392,7 +16904,17 @@ end)()
 		end
 		if input.KeyCode == Enum.KeyCode.Tab and juegoQuiere and gui.Enabled then
 			abierta = not abierta                         -- misma tecla que la nativa
-			aplicar()
+			if abierta then
+				aplicar()
+				if board.Enabled then _G.NXEntrada.entrar(board, -12, 0.3, { panel }) end
+			else
+				menuDe = nil
+				_G.NXEntrada.cancelar(menu)
+				_G.NXEntrada.salir(board, -12, { menu, panel }, function()
+					menu.Visible = false
+					aplicar()
+				end)
+			end
 		end
 	end)
 	oir(Players.PlayerAdded, alta)
@@ -16509,12 +17031,22 @@ end)()
 	-- Registro de temizado: (inst, prop, rol). prepaint() lo recorre al cambiar
 	-- el tema. El slot pasa a nil cuando la instancia se destruye (sin leaks).
 	local plRoleMap = {}
+	local plLimite = 512   -- al superarlo se descartan las entradas ya destruidas
 	local vivo = true
 	local function pthemed(inst, prop, role)
 		local entry = { inst = inst, prop = prop, role = role }
 		table.insert(plRoleMap, entry)
 		pcall(function() inst.Destroying:Connect(function() entry.inst = nil end) end)
 		pcall(function() inst[prop] = col(role) end)
+		if #plRoleMap > plLimite then
+			local n, total = 0, #plRoleMap
+			for i = 1, total do
+				local e = plRoleMap[i]
+				if e.inst then n = n + 1; plRoleMap[n] = e end
+			end
+			for i = total, n + 1, -1 do plRoleMap[i] = nil end
+			plLimite = math.max(512, n * 2)
+		end
 		return inst
 	end
 	local prepaintExtra = {}
@@ -16634,10 +17166,13 @@ end)()
 
 	local cardGlowGrads = {}
 	ltrack(game:GetService("RunService").Heartbeat:Connect(function(dt)
+		if not gui.Enabled or store.animations == false then return end
 		for i = #cardGlowGrads, 1, -1 do
 			local g = cardGlowGrads[i]
 			if g and g.Parent then
-				g.Rotation = (g.Rotation + dt * 20) % 360
+				if g.Parent.Transparency < 1 then         -- borde invisible: no se gira
+					g.Rotation = (g.Rotation + dt * 20) % 360
+				end
 			else
 				table.remove(cardGlowGrads, i)
 			end
@@ -16665,6 +17200,7 @@ end)()
 	ventana.BorderSizePixel = 0
 	ventana.Active = true
 	ventana.ClipsDescendants = true
+	if _G.NXEntrada then _G.NXEntrada.esconder(2, 16, ventana) end
 	ventana.Parent = gui
 	pthemed(ventana, "BackgroundColor3", "bg")
 	Instance.new("UICorner", ventana).CornerRadius = UDim.new(0, 12)
@@ -16689,7 +17225,7 @@ end)()
 					Instance.new("UICorner", lbg).CornerRadius = UDim.new(0, 12)
 					task.spawn(function()
 						local iconKey = (_G.NXTheme and _G.NXTheme.glowBgMap and _G.NXTheme.glowBgMap[store.theme]) or "arctic_bg"
-						while not (_G.NXIcons and _G.NXIcons[iconKey] and _G.NXIcons[iconKey] ~= "") do if _G.NXAlive == false then return end; task.wait(0.1) end
+						if not _G.NXEsperaIcono(iconKey, lbg) then return end
 						if lbg and lbg.Parent then
 							lbg.Image = _G.NXIcons[iconKey]
 						end
@@ -16826,8 +17362,7 @@ end)()
 	-- (2) Cerrar: X dibujada con dos Frames rotados, blanca sobre rojo.
 	local cerrarBtn = crearControl(2, "bad", function()
 		vivo = false
-		TweenService:Create(ventana, TweenInfo.new(0.18, Enum.EasingStyle.Quad, Enum.EasingDirection.In), { BackgroundTransparency = 1 }):Play()
-		task.delay(0.2, function() gui:Destroy() end)
+		_G.NXEntrada.salir(gui, 16, { ventana }, function() gui:Destroy() end)
 	end)
 	do
 		local closeIco = Instance.new("ImageLabel", cerrarBtn)
@@ -18267,24 +18802,6 @@ end)()
 	-- ====================== EVENTOS DE JUGADORES ======================
 	ltrack(Players.PlayerAdded:Connect(function(plr)
 		crearTarjeta(plr)
-		if _G.NXJoinToast and plr ~= player then
-			task.spawn(function()
-				local friendCache = _G._nxFriendCache or {}
-				local isFriend = friendCache[plr.UserId]
-				if isFriend == nil then
-					local ok, result = pcall(function()
-						return player:IsFriendsWith(plr.UserId)
-					end)
-					if ok then
-						isFriend = result
-						friendCache[plr.UserId] = result
-					end
-				end
-				if isFriend then
-					_G.NXJoinToast(plr)
-				end
-			end)
-		end
 	end))
 	ltrack(Players.PlayerRemoving:Connect(function(plr) eliminarTarjeta(plr) end))
 
