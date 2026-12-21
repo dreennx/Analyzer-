@@ -811,10 +811,58 @@ local EXECUTOR_NAME = detectExecutor()
 -- mira el árbol de instancias. Constante (no aleatorio) para poder limpiar
 -- la instancia anterior al recargar.
 -- "UtilityPanel" inlineado (no gastar local de raíz por el límite de 200).
-for _, child in ipairs(playerGui:GetChildren()) do
-	if child:IsA("ScreenGui") and child.Name == "UtilityPanel" then
-		child:Destroy()
+-- CAPAS · Roblox dibuja CoreGui (menú Esc, barra, chat, avisos) SIEMPRE encima de
+-- PlayerGui, sea cual sea el DisplayOrder. Para que nada tape al Analyzer, sus
+-- ventanas se montan en CoreGui (gethui si existe). Si el executor no lo permite,
+-- se quedan en PlayerGui: por encima del juego, pero por debajo de Roblox.
+do
+	local K = { sitios = {}, host = nil, TOPE = 2147483647, FONDO = -1000 }
+	local core
+	local function anadir(fn)
+		local ok, s = pcall(fn)
+		if ok and typeof(s) == "Instance" and not table.find(K.sitios, s) then
+			K.sitios[#K.sitios + 1] = s
+			return s
+		end
 	end
+	anadir(function() return gethui() end)
+	core = anadir(function() return game:GetService("CoreGui") end) or K.sitios[1]
+	anadir(function() return playerGui end)
+
+	function K.montar(g)
+		local lista = K.host and { K.host } or K.sitios
+		for _, s in ipairs(lista) do
+			local ok, dentro = pcall(function()
+				g.Parent = s
+				return s ~= playerGui and g:IsDescendantOf(core)
+			end)
+			if ok and dentro then K.host = s; return end
+		end
+		K.host = playerGui
+		g.Parent = playerGui
+	end
+	function K.buscar(nombre)
+		for _, s in ipairs(K.sitios) do
+			local ok, o = pcall(function() return s:FindFirstChild(nombre) end)
+			if ok and o then return o end
+		end
+	end
+	function K.limpiar(nombre, menos)                     -- devuelve cuántas quitó
+		local n = 0
+		for _, s in ipairs(K.sitios) do
+			pcall(function()
+				for _, ch in ipairs(s:GetChildren()) do
+					if ch ~= menos and ch.Name == nombre and ch:IsA("ScreenGui") then
+						ch:Destroy()
+						n = n + 1
+					end
+				end
+			end)
+		end
+		return n
+	end
+	_G.NXCapa = K
+	K.limpiar("UtilityPanel")
 end
 
 --  INSTANCIA ÚNICA · anti-lag por ACUMULACIÓN al re-ejecutar 
@@ -835,8 +883,7 @@ end)
 do
 	local o = playerGui:FindFirstChild("NXHeadTags")
 	if o then o:Destroy() end
-	o = playerGui:FindFirstChild("ListaJugadoresModerna")
-	if o then o:Destroy() end
+	_G.NXCapa.limpiar("ListaJugadoresModerna")
 end
 
 -- ====================== HTTP ROBUSTO ======================
@@ -3397,13 +3444,16 @@ gui.Name = "UtilityPanel"
 gui.ResetOnSpawn = false
 gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
 gui.IgnoreGuiInset = true
-gui.DisplayOrder = 2147483
-gui.Parent = playerGui
+gui.DisplayOrder = _G.NXCapa.TOPE
+_G.NXCapa.montar(gui)
+if _G.NXCapa.host == playerGui then
+	warn("[NX Analyzer] Este executor no da acceso a CoreGui: los menús de Roblox pueden quedar por encima.")
+end
 
 task.defer(function()
 	pcall(function()
 		local conn = playerGui.ChildAdded:Connect(function(hijo)
-			if hijo ~= gui and hijo:IsA("ScreenGui") and hijo.DisplayOrder >= gui.DisplayOrder then
+			if hijo ~= gui and not _G.NXCapa.cedida and hijo:IsA("ScreenGui") and hijo.DisplayOrder >= gui.DisplayOrder then
 				gui.DisplayOrder = math.min(hijo.DisplayOrder + 1, 2147483647)
 			end
 		end)
@@ -3482,7 +3532,7 @@ local function cleanupAll()
 	-- La lista forma parte de esta misma sesión; no debe sobrevivir con botones
 	-- que apuntan a un Analyzer ya destruido.
 	pcall(function()
-		local list = playerGui:FindFirstChild("ListaJugadoresModerna")
+		local list = _G.NXCapa.buscar("ListaJugadoresModerna")
 		if list then list:Destroy() end
 	end)
 end
@@ -3507,6 +3557,73 @@ track(UserInputService.InputBegan:Connect(function(input, processed)
 		setHidden(not guiHidden)
 	end
 end))
+
+-- ====================== CAPAS: orden y cesión de paso ======================
+-- Orden fijo: Analyzer (TOPE) > ventana de jugadores (-1) > leaderboard (-2).
+do
+	local K = _G.NXCapa
+	local Gs = game:GetService("GuiService")
+
+	track(gui:GetPropertyChangedSignal("DisplayOrder"):Connect(function()
+		local l = K.buscar("ListaJugadoresModerna")
+		if l then l.DisplayOrder = gui.DisplayOrder - 1 end
+	end))
+	-- El modo discreto oculta también la ventana de jugadores.
+	track(gui:GetPropertyChangedSignal("Enabled"):Connect(function()
+		local l = K.buscar("ListaJugadoresModerna")
+		if l then l.Enabled = gui.Enabled end
+	end))
+
+	local function nativaAbierta()
+		if Gs.MenuIsOpen then return true end             -- menú Esc y "Ver avatar"
+		local ok, v = pcall(function()                    -- bloquear / eliminar amigo
+			local d = game:GetService("CoreGui").RobloxGui:FindFirstChild("PromptDialog")
+			return d ~= nil and d.Visible
+		end)
+		return ok and v
+	end
+
+	function K.volver()
+		K.turno = (K.turno or 0) + 1
+		K.cedida = false
+		gui.DisplayOrder = K.TOPE
+	end
+
+	-- Una ventana de Roblox abierta DESDE el Analyzer (amigo, bloqueo, avatar,
+	-- denuncia) quedaría detrás: se baja hasta que esa ventana se cierra. Si no se
+	-- puede detectar (aviso de amistad nuevo), vuelve tras el siguiente clic.
+	function K.ceder()
+		if K.host == playerGui then return end            -- ahí Roblox ya va encima
+		K.turno = (K.turno or 0) + 1
+		local mio = K.turno
+		K.cedida = true
+		gui.DisplayOrder = K.FONDO
+		local clic, vista, cerrada
+		local conn = UserInputService.InputBegan:Connect(function(i)
+			if i.UserInputType == Enum.UserInputType.MouseButton1
+				or i.UserInputType == Enum.UserInputType.Touch
+				or i.KeyCode == Enum.KeyCode.Escape or i.KeyCode == Enum.KeyCode.Return then
+				clic = os.clock()
+			end
+		end)
+		task.spawn(function()
+			while gui.Parent and K.turno == mio do
+				local ahora = os.clock()
+				if nativaAbierta() then
+					vista, cerrada = true, nil
+				elseif vista then
+					cerrada = cerrada or ahora
+					if ahora - cerrada >= 0.3 then break end
+				elseif clic and ahora - clic >= 0.6 then
+					break
+				end
+				task.wait(0.1)
+			end
+			conn:Disconnect()
+			if gui.Parent and K.turno == mio then K.volver() end
+		end)
+	end
+end
 
 -- ====================== MOTION (animaciones + toggle global) ======================
 local ANIM = { enabled = (store.animations ~= false), infinites = {} }
@@ -4824,6 +4941,7 @@ local function showLinkModal(url)
 	overlay.BackgroundTransparency = 1
 	overlay.BorderSizePixel = 0
 	overlay.ZIndex = 50
+	overlay.Active = true                                 -- no deja pasar clics
 	motionTween(overlay, TweenInfo.new(0.18), { BackgroundTransparency = 0.5 })
 
 	local box = Instance.new("Frame", overlay)
@@ -5059,6 +5177,7 @@ local function showNXWarning(warning)
 	overlay.BackgroundColor3       = Color3.fromRGB(0, 0, 0)
 	overlay.BackgroundTransparency = 1
 	overlay.ZIndex                 = 90
+	overlay.Active = true                                 -- no deja pasar clics
 	motionTween(overlay, TweenInfo.new(0.2), { BackgroundTransparency = 0.5 })
 
 	local box = Instance.new("Frame", overlay)
@@ -5223,6 +5342,7 @@ local function showCharacterModal(userId, username)
 	overlay.BackgroundTransparency = 1
 	overlay.BorderSizePixel = 0
 	overlay.ZIndex = 60
+	overlay.Active = true                                 -- no deja pasar clics
 	motionTween(overlay, TweenInfo.new(0.18), { BackgroundTransparency = 0.5 })
 
 	local box = Instance.new("Frame", overlay)
@@ -5571,6 +5691,7 @@ local function showMiniProfileCard(userId, fallback)
 	overlay.BackgroundTransparency = 1
 	overlay.BorderSizePixel = 0
 	overlay.ZIndex = 70
+	overlay.Active = true                                 -- no deja pasar clics
 	motionTween(overlay, TweenInfo.new(0.2), { BackgroundTransparency = 0.5 })
 
 	local DS = _G.NXDS
@@ -10438,12 +10559,7 @@ do
 			-- 8. Limpiar GUIs huérfanas del analyzer anterior
 			local orphans = 0
 			pcall(function()
-				for _, ch in ipairs(playerGui:GetChildren()) do
-					if ch ~= gui and ch:IsA("ScreenGui") and ch.Name == "UtilityPanel" then
-						ch:Destroy()
-						orphans = orphans + 1
-					end
-				end
+				orphans = _G.NXCapa.limpiar("UtilityPanel", gui)
 			end)
 			if orphans > 0 then
 				fixes = fixes + 1
@@ -15364,7 +15480,7 @@ end)()
 	-- del círculo con un "pop".
 	local function setListaEnabled(on)
 		pcall(function()
-			local lista = playerGui:FindFirstChild("ListaJugadoresModerna")
+			local lista = _G.NXCapa.buscar("ListaJugadoresModerna")
 			if lista then lista.Enabled = on end
 		end)
 	end
@@ -15390,7 +15506,7 @@ end)()
 		-- panel de la Lista de jugadores (con pop)
 		setListaEnabled(true)
 		pcall(function()
-			local lista = playerGui:FindFirstChild("ListaJugadoresModerna")
+			local lista = _G.NXCapa.buscar("ListaJugadoresModerna")
 			if lista then popIn(lista:FindFirstChild("Ventana")) end
 		end)
 	end
@@ -15413,8 +15529,7 @@ end)()
 
 		-- limpia cualquier splash previo (re-ejecución / replay)
 		pcall(function()
-			local old = playerGui:FindFirstChild(SPLASH_NAME)
-			if old then old:Destroy() end
+			_G.NXCapa.limpiar(SPLASH_NAME)
 		end)
 
 		task.spawn(function()
@@ -15423,9 +15538,9 @@ end)()
 			sg.Name = SPLASH_NAME
 			sg.ResetOnSpawn = false
 			sg.IgnoreGuiInset = true
-			sg.DisplayOrder = 100000
+			sg.DisplayOrder = _G.NXCapa.TOPE
 			sg.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
-			sg.Parent = playerGui
+			_G.NXCapa.montar(sg)
 
 			-- (SIN fondo: la intro es SOLO el círculo flotando en el centro;
 			-- NO oscurece la pantalla.)
@@ -15717,7 +15832,7 @@ end)()
 	board.ResetOnSpawn = false
 	board.IgnoreGuiInset = true
 	board.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
-	board.DisplayOrder = gui.DisplayOrder - 1             -- por debajo del panel
+	board.DisplayOrder = gui.DisplayOrder - 2             -- por debajo de las dos ventanas
 	board.Enabled = false
 
 	local function texto(parent, size, font, role, align)
@@ -15875,13 +15990,18 @@ end)()
 	lista:GetPropertyChangedSignal("CanvasPosition"):Connect(function() colocarMenu() end)
 	local esAmigo, bloqueado = false, false
 	local function nativo(nombre, plr)
+		_G.NXCapa.ceder()                                 -- que el aviso de Roblox se vea
 		if not pcall(function() StarterGui:SetCore(nombre, plr) end) then
+			_G.NXCapa.volver()
 			aviso("Roblox no permitió abrir esa opción.")
 		end
 	end
 	acciones[1].Activated:Connect(function()
 		local plr = menuDe
-		if plr and not pcall(function() GuiService:InspectPlayerFromUserId(plr.UserId) end) then
+		if not plr then return end
+		_G.NXCapa.ceder()
+		if not pcall(function() GuiService:InspectPlayerFromUserId(plr.UserId) end) then
+			_G.NXCapa.volver()
 			aviso("Roblox no permitió abrir esa opción.")
 		end
 	end)
@@ -15895,6 +16015,7 @@ end)()
 	-- de Roblox con el jugador ya elegido; enviar la denuncia es cosa del usuario.
 	-- Si el executor no permite cargar ese módulo, abre el menú Esc y lo explica.
 	local function denunciar(plr)
+		_G.NXCapa.ceder()
 		local ok = pcall(function()
 			local rg = game:GetService("CoreGui"):FindFirstChild("RobloxGui")
 			require(rg.Modules.Settings.Pages.ReportAbuseMenuContainerPage):ReportPlayer(plr, "PlayerDropDown")
@@ -16058,6 +16179,17 @@ end)()
 	end
 
 	-- ── 4) PINTADO ───────────────────────────────────────────────────────
+	-- Los avisos salen por la misma esquina: siempre debajo del HUD y de la tabla.
+	local function ubicarAvisos()
+		local avisos = gui:FindFirstChild("NXBroadcast")
+		if not avisos then return end
+		local franja = GuiService:GetGuiInset().Y
+		if franja <= 0 then franja = 58 end
+		local y = math.max(franja, 40) + 6
+		if board.Enabled then y = y + panel.Size.Y.Offset + 8 end
+		avisos.Position = UDim2.new(1, -16, 0, y)
+		avisos.Size = UDim2.new(0, avisos.Size.X.Offset, 1, -(y + 16))
+	end
 	sincronizar = function()
 		if parado then return end
 		-- stats de todos los jugadores → columnas
@@ -16162,6 +16294,7 @@ end)()
 		panel.Size = UDim2.fromOffset(ancho, math.min(CABECERA + 6 + alto, math.max(120, vp.Y * 0.5)))
 		panel.Position = UDim2.new(1, -16, 0, math.max(franja, 40) + 6)
 		colocarMenu()
+		ubicarAvisos()
 	end
 
 	-- ── 5) RELEVO CON LA NATIVA ──────────────────────────────────────────
@@ -16181,7 +16314,7 @@ end)()
 			pcall(function() StarterGui:SetCoreGuiEnabled(LISTA, true) end)
 		end
 		board.Enabled = usar and abierta
-		if board.Enabled then sincronizar() end
+		if board.Enabled then sincronizar() else ubicarAvisos() end
 	end
 	local conns = {}
 	local function oir(sig, fn) conns[#conns + 1] = sig:Connect(fn) end
@@ -16198,7 +16331,7 @@ end)()
 		aplicar()
 	end)
 	oir(gui:GetPropertyChangedSignal("Enabled"), aplicar)
-	oir(gui:GetPropertyChangedSignal("DisplayOrder"), function() board.DisplayOrder = gui.DisplayOrder - 1 end)
+	oir(gui:GetPropertyChangedSignal("DisplayOrder"), function() board.DisplayOrder = gui.DisplayOrder - 2 end)
 	oir(board:GetPropertyChangedSignal("AbsoluteSize"), marcar)
 	oir(GuiService:GetPropertyChangedSignal("TopbarInset"), marcar)
 	oir(UserInputService.InputBegan, function(input, procesado)
@@ -16234,7 +16367,7 @@ end)()
 		if juegoQuiere then pcall(function() StarterGui:SetCoreGuiEnabled(LISTA, true) end) end
 	end)
 
-	board.Parent = playerGui
+	_G.NXCapa.montar(board)
 	for _, plr in ipairs(Players:GetPlayers()) do alta(plr) end
 	aplicar()
 end)()
@@ -16420,9 +16553,7 @@ end)()
 	end
 
 	-- ====================== LIMPIAR GUI ANTERIOR ======================
-	if playerGui:FindFirstChild("ListaJugadoresModerna") then
-		playerGui.ListaJugadoresModerna:Destroy()
-	end
+	_G.NXCapa.limpiar("ListaJugadoresModerna")
 
 	local gui = Instance.new("ScreenGui")
 	gui.Name = "ListaJugadoresModerna"
@@ -16431,8 +16562,8 @@ end)()
 	gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
 	-- Por encima de la UI del juego, pero UNO por debajo del Analyzer, para que
 	-- al solaparse mande siempre la ventana principal.
-	gui.DisplayOrder = 2147482
-	gui.Parent = playerGui
+	gui.DisplayOrder = _G.NXCapa.TOPE - 1
+	_G.NXCapa.montar(gui)
 
 	local listaConns = {}
 	-- Misma limpieza que track(): descarta las ya desconectadas al crecer.
@@ -18191,7 +18322,7 @@ end)()
 	-- queda con el fallback inicial (posición fija a la derecha del centro).
 	local DOCK_GAP = 8
 	local function dockNextToAnalyzer()
-		local agui = playerGui:FindFirstChild("UtilityPanel")
+		local agui = _G.NXCapa.buscar("UtilityPanel")
 		local awin = agui and agui:FindFirstChild("main")
 		if not awin then return false end
 		local aSize = awin.Size
@@ -18201,7 +18332,16 @@ end)()
 		local ax = ap.X.Scale * vp.X + ap.X.Offset
 		local ay = ap.Y.Scale * vp.Y + ap.Y.Offset
 		local aw = aSize.X.Scale * vp.X + aSize.X.Offset
-		ventana.Position = UDim2.fromOffset(ax + aw + DOCK_GAP, ay)
+		-- Si a la derecha pisaría el leaderboard, se ancla a la izquierda (si cabe).
+		local x = ax + aw + DOCK_GAP
+		local tabla = _G.NXCapa.buscar("PrismBoard")
+		local panel = tabla and tabla:FindFirstChild("Panel")
+		if panel then
+			local w = math.max(panel.Size.X.Offset, 370)      -- 370 = tabla con 2 stats
+			local izq = ax - ANCHO - DOCK_GAP
+			if x + ANCHO > vp.X - 16 - w and izq >= 8 then x = izq end
+		end
+		ventana.Position = UDim2.fromOffset(x, ay)
 		posGuardada = ventana.Position
 		return true
 	end
