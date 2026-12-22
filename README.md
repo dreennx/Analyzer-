@@ -38,6 +38,7 @@ NX Analyzer es gratuito.
 | Executor compatible con Luau y con peticiones HTTP (`request` o equivalente) | Funcionamiento general |
 | `writefile`, `readfile` e `isfile` (opcional) | Guardar preferencias, historial y caché |
 | `getcustomasset` (opcional) | Mostrar iconos y fondos propios |
+| `setfpscap` (opcional) | Desbloquear los FPS |
 
 ## Uso
 
@@ -47,6 +48,7 @@ NX Analyzer es gratuito.
 
 | Tecla | Acción |
 |-------|--------|
+| `R` | Analizar a la persona más cercana. Se puede cambiar en Ajustes. |
 | `RightShift` | Ocultar o mostrar el Analyzer |
 | `Tab` | Ocultar o mostrar la lista de jugadores |
 
@@ -59,12 +61,13 @@ NX Analyzer es gratuito.
 | **Items** | Objetos equipados, precio del avatar, grupos, badges recientes y RAP. |
 | **Análisis** | Puntuaciones de confianza, actividad, influencia y riesgo de cuenta alternativa. |
 | **Huella** | Enlaces e informe copiable. En modo avanzado, también identificadores, recolección profunda y estado de cada fuente. |
-| **Ajustes** | Temas, animaciones, tags, NX Shields, modo avanzado, modo OPSEC y reparación. |
+| **Ajustes** | Temas, animaciones, tags, tecla de análisis rápido, notificaciones, FPS, NX Shields, modo avanzado, modo OPSEC y reparación. |
 
 ## Funciones
 
 ### Análisis
 
+- **Análisis rápido**: una tecla analiza a la persona más cercana y un aviso superior muestra el progreso. El aviso se puede desactivar.
 - **NX Shields**: comprueba las respuestas de las APIs y descarta las vacías, corruptas o inconsistentes antes de mostrarlas.
 - **NX Intel**: guarda en tu equipo los cambios de perfil observados entre análisis.
 - **Username Decoder**: propone posibles nombres a partir del nombre de usuario. Funciona en local, sin consultas externas.
@@ -73,14 +76,15 @@ NX Analyzer es gratuito.
 ### Lista de jugadores
 
 - Sustituye a la lista de Roblox con los mismos datos y el mismo orden, y añade **Analyze** en cada fila.
-- Al pulsar un jugador se abre un menú para ver su avatar, añadirlo o eliminarlo como amigo, bloquearlo o denunciarlo.
+- Al pulsar un jugador se abre un menú para ver su avatar, añadirlo o eliminarlo como amigo, bloquearlo o denunciarlo. **Denunciar** abre el menú de Roblox en la sección Personas, donde se completa la denuncia.
 - La lista original vuelve al cerrar u ocultar el Analyzer.
 
 ### Interfaz
 
 - **30 paletas**: Arctic (predeterminada), Negro, Azul y una colección de 27, entre ellas Catppuccin, Dracula, Nord, Tokyo Night, Gruvbox y GitHub. Se aplican al instante.
-- **NX Head Tags**: etiquetas sobre los jugadores registrados en este repositorio. Un clic cerca de uno de ellos te teletransporta a su posición.
+- **NX Head Tags**: etiquetas sobre los jugadores registrados en este repositorio. Un clic sobre una etiqueta te teletransporta a la posición de ese jugador.
 - **Barra superior**: jugadores, latencia y FPS en tiempo real.
+- **Desbloquear FPS**: quita el límite de FPS. Está desactivado de forma predeterminada y puede aumentar el consumo y la temperatura del equipo.
 - **Reparar RPA**: revisa la configuración, la caché de iconos y el estado de la interfaz.
 
 ## Cómo interpretar las puntuaciones
@@ -101,8 +105,9 @@ Un valor alto no demuestra que una cuenta sea alternativa, y las sugerencias del
 ## Privacidad y red
 
 - **Credenciales**: el script no lee la cookie `.ROBLOSECURITY` ni pide contraseñas, y no envía cookies ni tokens de sesión al servidor intermedio.
-- **Modo OPSEC** (activado de forma predeterminada): las consultas a las APIs de Roblox pasan primero por un servidor intermedio del proyecto, de modo que Roblox recibe la IP de ese servidor y no la tuya. Si no responde, se usa la conexión directa.
-- **Qué recibe el servidor intermedio**: la consulta, es decir, su dirección, su método y, cuando procede, sus parámetros públicos. Como cualquier servidor, también recibe la IP desde la que te conectas.
+- **Modo OPSEC** (activado de forma predeterminada): evita que las consultas a las APIs de Roblox usen la sesión de tu cliente. Si el servidor intermedio está configurado, pasan primero por él y Roblox recibe la IP de ese servidor y no la tuya.
+- **El servidor intermedio necesita una clave privada**, que no se incluye en este repositorio y se lee del archivo `NX_key.txt` en la carpeta de trabajo del executor. Sin ella, o si el servidor falla, las consultas salen directamente desde tu equipo: **Roblox ve tu IP** y el Analyzer te avisa.
+- **Qué recibe el servidor intermedio**, si se usa: la consulta, es decir, su dirección, su método y, cuando procede, sus parámetros públicos. Como cualquier servidor, también recibe la IP desde la que te conectas.
 - **Con el modo OPSEC desactivado**: las consultas salen directamente desde tu equipo y, como último recurso, pueden hacerse con el cliente de Roblox, que podría asociarlas a tu sesión.
 - **Otras conexiones**: GitHub, para tags, iconos y avisos del desarrollador, y Rolimon's, para datos de valor.
 - **Datos guardados**: las preferencias y el historial se almacenan en la carpeta de trabajo de tu executor.
