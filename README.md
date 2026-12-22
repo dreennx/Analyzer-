@@ -6,7 +6,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/versi%C3%B3n-3.2-blueviolet?style=flat-square" alt="Versión 3.2"/>
+  <img src="https://img.shields.io/badge/versi%C3%B3n-3.3-blueviolet?style=flat-square" alt="Versión 3.3"/>
   <img src="https://img.shields.io/badge/lenguaje-Luau-blue?style=flat-square" alt="Lenguaje: Luau"/>
   <img src="https://img.shields.io/badge/precio-gratuito-brightgreen?style=flat-square" alt="Precio: gratuito"/>
   <img src="https://img.shields.io/badge/licencia-propietaria-red?style=flat-square" alt="Licencia propietaria"/>
