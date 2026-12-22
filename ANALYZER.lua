@@ -1,5 +1,6 @@
 --[[
    Roblox Public Profile Analyzer  v3.9.3
+  Versión publicada en GitHub: v3.4
    © 2024-2026 dreennx — Todos los derechos reservados.
    ---------------------------------------------------------------
    Cambios en v3.9.3 (sobre v3.9.2) — UI PREMIUM + ANIMACIONES + CORRECCIONES:
