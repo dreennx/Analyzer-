@@ -13090,6 +13090,54 @@ do
 		return id
 	end
 
+	-- ── Un solo jugador en toda la cabecera ─────────────────────────────
+	-- El juego rellena nombre y foto por separado y a veces tarde: se veían datos del
+	-- jugador anterior. Todo sale del mismo UserId que usa "Analizar" (player_info).
+	local function cabeceras(display, st)                 -- la real y, si está abriéndose, su copia
+		local t = { display.bg.profile.list:FindFirstChild("info") }
+		local marco = display.bg.Visible and st.copia and st.copia:FindFirstChild("marco")
+		for _, c in ipairs(marco and marco:GetChildren() or {}) do
+			t[#t + 1] = c:FindFirstChild("info")
+		end
+		return t
+	end
+	function Q.sincronizar(display, st)
+		local id = targetId(display)
+		if not id then return end
+		local plr = Players:GetPlayerByUserId(id)
+		local nueva = st.fotoId ~= id
+		st.fotoId = id
+		if nueva then st.fotoLista = false end
+		for _, info in ipairs(cabeceras(display, st)) do
+			local nm, us, av = info:FindFirstChild("name"), info:FindFirstChild("nx_q_usuario"), info:FindFirstChild("avatar")
+			if plr then
+				local n = plr.DisplayName ~= "" and plr.DisplayName or plr.Name
+				if nm and nm.Text ~= n then nm.Text = n end
+				if us then us.Text = "@" .. plr.Name end
+			end
+			if av then
+				if tonumber(av.Image:match("[?&]id=(%d+)")) ~= id then
+					av.Image = ("rbxthumb://type=Avatar&id=%d&w=420&h=420"):format(id)
+				end
+				st.fotoT = st.fotoT or av.ImageTransparency
+				av.ImageTransparency = st.fotoLista and st.fotoT or 1
+			end
+		end
+		if not nueva then return end
+		-- La foto se ve cuando ya es la suya (3 s como mucho); mientras, el marco vacío.
+		task.spawn(function()
+			local t0 = os.clock()
+			repeat
+				task.wait()
+				if st.fotoId ~= id or not display.Parent then return end
+				local info = cabeceras(display, st)[1]
+				local av = info and info:FindFirstChild("avatar")
+			until not av or av.IsLoaded or os.clock() - t0 > 3
+			st.fotoLista = true
+			pcall(Q.sincronizar, display, st)
+		end)
+	end
+
 	local function apply(display)
 		local list = display:FindFirstChild("bg") and display.bg:FindFirstChild("profile")
 			and display.bg.profile:FindFirstChild("list")
@@ -13265,7 +13313,10 @@ do
 	function Q.animar(display, st, abrir)
 		st.turno = (st.turno or 0) + 1
 		local mio = st.turno
-		if not ANIM.enabled then Q.mostrar(st); Q.quitarCopia(st); return end
+		-- Jugador pulsado hace un momento; el juego puede tardar en ponerlo en el menú.
+		local pulsado = abrir and Q.pulsado and os.clock() - Q.pulsado.t < 1 and Q.pulsado.id
+		local tarde = pulsado and targetId(display) ~= pulsado
+		if not ANIM.enabled and not tarde then Q.mostrar(st); Q.quitarCopia(st); return end
 		if abrir then
 			Q.quitarCopia(st)
 			st.ocultas = st.ocultas or {}
@@ -13275,7 +13326,11 @@ do
 			end
 			task.spawn(function()
 				task.wait(); task.wait()                  -- el juego termina de poner nombre y avatar
+				local t0 = os.clock()
+				while pulsado and targetId(display) ~= pulsado and st.turno == mio and os.clock() - t0 < 0.6 do task.wait() end
 				if st.turno ~= mio then return end
+				pcall(Q.skin, display, st)
+				if not ANIM.enabled then Q.mostrar(st); return end
 				local ok, marco = pcall(copiar, display, st)
 				if ok then
 					marco.GroupTransparency = 1
@@ -13443,7 +13498,15 @@ do
 					Font = Enum.Font.Gotham, TextSize = 13, TextColor3 = C.subtext, ZIndex = nm.ZIndex,
 					TextXAlignment = Enum.TextXAlignment.Left, TextTruncate = Enum.TextTruncate.AtEnd })
 			end
-			-- Otro jugador sin cerrar el menú: se actualiza el @usuario.
+			-- Si el juego escribe tarde el nombre o la foto, se vuelve a cuadrar.
+			if not st.cuadra then
+				st.cuadra = true
+				local function cuadrar() task.defer(function() pcall(Q.sincronizar, display, st) end) end
+				if nm then qc(nm:GetPropertyChangedSignal("Text"):Connect(cuadrar)) end
+				if av then qc(av:GetPropertyChangedSignal("Image"):Connect(cuadrar)) end
+			end
+			pcall(Q.sincronizar, display, st)
+			-- Otro jugador sin cerrar el menú: se actualiza la cabecera.
 			local pi = display:FindFirstChild("player_info")
 			if pi and pi:IsA("ValueBase") and st.pi ~= pi then
 				st.pi = pi
@@ -13570,6 +13633,10 @@ do
 				Q.mostrar(st)
 				if st.btnFrame then st.btnFrame:Destroy() end
 				if st.soltarEje then pcall(st.soltarEje) end
+				if st.fotoT then
+					st.fotoId = nil                       -- corta la espera de la foto
+					pcall(function() display.bg.profile.list.info.avatar.ImageTransparency = st.fotoT end)
+				end
 				for inst, o in pairs(st.orig or {}) do
 					if inst.Parent then
 						for k, v in pairs(o) do pcall(function() inst[k] = v end) end
@@ -13620,6 +13687,19 @@ do
 					if not st or bg0.Visible ~= abierto then return end
 					if not pcall(Q.animar, d0, st, abierto) then Q.mostrar(st); Q.quitarCopia(st) end
 				end)
+			end))
+			-- Quién se ha pulsado en el mundo: al abrirse, el menú espera a tener sus datos.
+			local raton = player:GetMouse()
+			qc(UserInputService.InputBegan:Connect(function(inp, gp)
+				local t = inp.UserInputType
+				if gp or t ~= Enum.UserInputType.MouseButton1 and t ~= Enum.UserInputType.Touch then return end
+				Q.pulsado = nil
+				local o = raton.Target
+				while o and o ~= workspace do
+					local plr = Players:GetPlayerFromCharacter(o)
+					if plr then Q.pulsado = { id = plr.UserId, t = os.clock() }; return end
+					o = o.Parent
+				end
 			end))
 			-- Clic fuera del panel (en el mundo 3D) → cerrar como lo haría "<".
 			qc(UserInputService.InputBegan:Connect(function(inp, gp)
