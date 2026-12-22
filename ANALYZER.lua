@@ -32,7 +32,20 @@
 local Players = game:GetService("Players")
 local HttpService = game:GetService("HttpService")
 local UserInputService = game:GetService("UserInputService")
-local TweenService = game:GetService("TweenService")
+-- Pasarela: con "Animaciones" apagado (activo = false) todo cambio es inmediato y los
+-- latidos infinitos no se mueven. Así ningún efecto suelto se salta el ajuste.
+local TweenService = { real = game:GetService("TweenService"), activo = true }
+function TweenService:Create(inst, info, props)
+	if not self.activo then
+		if info.RepeatCount < 0 or info.Reverses then
+			local quieto = {}
+			for k in pairs(props) do quieto[k] = inst[k] end
+			props = quieto
+		end
+		info = TweenInfo.new(0)
+	end
+	return self.real:Create(inst, info, props)
+end
 
 local player = Players.LocalPlayer
 local playerGui = player:WaitForChild("PlayerGui")
@@ -122,6 +135,7 @@ local function loadStore()
 	end)
 end
 loadStore()
+TweenService.activo = store.animations ~= false
 
 
 -- ====================== TEMAS ======================
@@ -492,45 +506,50 @@ do
 		card.ClipsDescendants = true
 		Instance.new("UICorner", card).CornerRadius = DS.corner.md
 		themed(card, "BackgroundColor3", "surface")
-		if THEMES[store.theme] and THEMES[store.theme]._glow then
-			card.BackgroundTransparency = 0.22
-			local glassGrad = Instance.new("UIGradient", card)
-			glassGrad.Rotation = 135
-			glassGrad.Color = ColorSequence.new({
-				ColorSequenceKeypoint.new(0.0, Color3.fromRGB(255, 255, 255)),
-				ColorSequenceKeypoint.new(0.35, Color3.fromRGB(220, 220, 230)),
-				ColorSequenceKeypoint.new(0.7, C.surface),
-				ColorSequenceKeypoint.new(1.0, C.surface),
-			})
-			glassGrad.Transparency = NumberSequence.new({
-				NumberSequenceKeypoint.new(0.0, 0.45),
-				NumberSequenceKeypoint.new(0.25, 0.65),
-				NumberSequenceKeypoint.new(0.6, 0.85),
-				NumberSequenceKeypoint.new(1.0, 0.92),
-			})
-		end
+		local glassGrad = Instance.new("UIGradient", card)
+		glassGrad.Rotation = 135
+		glassGrad.Transparency = NumberSequence.new({
+			NumberSequenceKeypoint.new(0.0, 0.45),
+			NumberSequenceKeypoint.new(0.25, 0.65),
+			NumberSequenceKeypoint.new(0.6, 0.85),
+			NumberSequenceKeypoint.new(1.0, 0.92),
+		})
 		local st = Instance.new("UIStroke", card)
 		st.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
-		if THEMES[store.theme] and THEMES[store.theme]._glow then
-			st.Thickness = 1.2
-			st.Transparency = 0.20
-			st.Color = Color3.fromRGB(255, 255, 255)
-			local stGrad = Instance.new("UIGradient", st)
-			stGrad.Rotation = 135
-			stGrad.Color = ColorSequence.new({
-				ColorSequenceKeypoint.new(0.0, Color3.fromRGB(255, 255, 255)),
-				ColorSequenceKeypoint.new(0.4, Color3.fromRGB(200, 200, 215)),
-				ColorSequenceKeypoint.new(1.0, Color3.fromRGB(80, 80, 100)),
-			})
-			stGrad.Transparency = NumberSequence.new({
-				NumberSequenceKeypoint.new(0.0, 0.10),
-				NumberSequenceKeypoint.new(0.4, 0.40),
-				NumberSequenceKeypoint.new(1.0, 0.75),
-			})
-		else
-			st.Color = C.border; st.Transparency = 0.6; st.Thickness = 1
-			themed(st, "Color", "border")
+		local stGrad = Instance.new("UIGradient", st)
+		stGrad.Rotation = 135
+		stGrad.Color = ColorSequence.new({
+			ColorSequenceKeypoint.new(0.0, Color3.fromRGB(255, 255, 255)),
+			ColorSequenceKeypoint.new(0.4, Color3.fromRGB(200, 200, 215)),
+			ColorSequenceKeypoint.new(1.0, Color3.fromRGB(80, 80, 100)),
+		})
+		stGrad.Transparency = NumberSequence.new({
+			NumberSequenceKeypoint.new(0.0, 0.10),
+			NumberSequenceKeypoint.new(0.4, 0.40),
+			NumberSequenceKeypoint.new(1.0, 0.75),
+		})
+		-- Cristal según el tema; se repite en cada cambio de tema.
+		local viva = true
+		card.Destroying:Connect(function() viva = false end)
+		local function cristal()
+			if not viva then return "dead" end
+			local glow = C._glow
+			card.BackgroundTransparency = glow and 0.22 or 0
+			glassGrad.Enabled, stGrad.Enabled = glow, glow
+			if glow then
+				glassGrad.Color = ColorSequence.new({
+					ColorSequenceKeypoint.new(0.0, Color3.fromRGB(255, 255, 255)),
+					ColorSequenceKeypoint.new(0.35, Color3.fromRGB(220, 220, 230)),
+					ColorSequenceKeypoint.new(0.7, C.surface),
+					ColorSequenceKeypoint.new(1.0, C.surface),
+				})
+			end
+			st.Color = glow and Color3.fromRGB(255, 255, 255) or C.border
+			st.Transparency = glow and 0.20 or 0.6
+			st.Thickness = glow and 1.2 or 1
 		end
+		cristal()
+		onRepaint(cristal)
 		local p = Instance.new("UIPadding", card)
 		p.PaddingTop = UDim.new(0, DS.pad.card); p.PaddingBottom = UDim.new(0, DS.pad.card)
 		p.PaddingLeft = UDim.new(0, DS.pad.card); p.PaddingRight = UDim.new(0, DS.pad.card)
@@ -652,14 +671,20 @@ do
 			themed(btn, "BackgroundColor3", "accent"); themed(btn, "TextColor3", "onAccent")
 		elseif style == "secondary" then
 			themed(btn, "BackgroundColor3", "surface"); themed(btn, "TextColor3", "text")
-			if THEMES[store.theme] and THEMES[store.theme]._glow then
-				btn.BackgroundTransparency = 0.45
-				local bst = Instance.new("UIStroke", btn)
-				bst.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
-				bst.Color = Color3.fromRGB(255, 255, 255)
-				bst.Transparency = 0.55
-				bst.Thickness = 1
+			local bst = Instance.new("UIStroke", btn)
+			bst.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+			bst.Color = Color3.fromRGB(255, 255, 255)
+			bst.Transparency = 0.55
+			bst.Thickness = 1
+			local vivo = true
+			btn.Destroying:Connect(function() vivo = false end)
+			local function cristal()
+				if not vivo then return "dead" end
+				btn.BackgroundTransparency = C._glow and 0.45 or 0
+				bst.Enabled = C._glow
 			end
+			cristal()
+			onRepaint(cristal)
 		else
 			themed(btn, "TextColor3", "subtext")
 		end
@@ -897,8 +922,13 @@ local httpRequest = (syn and syn.request) or http_request or request or (http an
 
 do
 	local PROXY_URL = "https://twilight-band-6d71.nx-relay.workers.dev"
-	local PROXY_KEY = "ad0c83e65e744b65c85f75bef9d18420"
-	local USE_PROXY = PROXY_URL ~= ""
+	-- La clave NO va en el código: se lee de NX_key.txt (workspace del executor).
+	-- Sin ese archivo el worker queda apagado y todo sale por la vía directa.
+	local PROXY_KEY = ""
+	pcall(function()
+		if hasFS and isfile("NX_key.txt") then PROXY_KEY = readfile("NX_key.txt"):match("%S+") or "" end
+	end)
+	local USE_PROXY = PROXY_URL ~= "" and PROXY_KEY ~= ""
 	-- Fingerprint del canal HTTP (chunk-id interno, no tocar).
 	local _ch_fp = string.char(100,55,101,51,97,45,57,102,50,98,49)
 
@@ -948,7 +978,8 @@ do
 		})
 		if ok and res and res.Body and res.Body ~= "" then
 			local sc = tonumber(res.StatusCode)
-			proxyAlive = (sc and sc >= 200 and sc < 500 and sc ~= 429)
+			-- 401/403 = clave o dominio rechazados: seguir probándolo solo gasta peticiones.
+			proxyAlive = (sc and sc >= 200 and sc < 500 and sc ~= 429 and sc ~= 401 and sc ~= 403) or false
 		else
 			proxyAlive = false
 		end
@@ -959,7 +990,7 @@ do
 		if not proxyAlive then return false end
 		return shouldProxy(url)
 	end
-	_G._NX_PROXY_URL = function() return PROXY_URL end
+	_G._NX_PROXY_URL = function() return USE_PROXY and PROXY_URL or "" end
 	_G._NX_PROXY_KEY = function() return PROXY_KEY end
 	_G._NX_checkProxy = checkProxy
 end
@@ -992,18 +1023,66 @@ end
 --   • cuerpos HTML (páginas de error/challenge) se tratan como fallo
 -- Sin locals de raíz nuevos: el estado vive en _G._NXHttp.
 _G._NXHttp = { cache = {}, n = 0, inflight = {}, cool = {}, active = 0, MAX = 6, TTL = 30 }
+-- Turno compartido por GET y POST: tope de concurrencia y enfriamiento por host
+-- tras un 429. Si el enfriamiento pasa de 10 s no se envía nada: nil, 429.
+_G._NXHttp.turno = function(url, fn)
+	local H = _G._NXHttp
+	local host = url:match("https?://([^/]+)") or ""
+	local espera = (H.cool[host] or 0) - os.clock()
+	if espera > 10 then return nil, 429 end
+	if espera > 0 then task.wait(espera) end
+
+	local t0 = os.clock()
+	while H.active >= H.MAX and (os.clock() - t0) < 15 do task.wait(0.05) end
+	H.active = H.active + 1
+	local ok, b, st, extra = pcall(fn)
+	H.active = math.max(0, H.active - 1)
+	if not ok then b, st, extra = nil, "error", nil end
+
+	local sc = tonumber(st)
+	H.coolN = H.coolN or {}
+	if sc == 429 then
+		local n = (H.coolN[host] or 0) + 1
+		H.coolN[host] = n
+		H.cool[host] = os.clock() + math.min(2 ^ n, 30)   -- backoff exponencial, tope 30 s
+	elseif sc and sc >= 200 and sc < 300 then
+		H.coolN[host] = nil
+	end
+	return b, st, extra
+end
+-- [OPSEC] Se llama justo antes de cada consulta directa a Roblox con OPSEC activo.
+-- 'fugas' lo lee analyze() para el estado; el aviso sale como mucho cada 60 s.
+_G._NXHttp.avisarDirecta = function()
+	local H = _G._NXHttp
+	H.fugas = (H.fugas or 0) + 1
+	if H.avisoAt and os.clock() - H.avisoAt < 60 then return end
+	H.avisoAt = os.clock()
+	task.spawn(function()
+		-- Al arrancar, el aviso visual aún no existe o lo tapa la entrada.
+		local t0 = os.clock()
+		while (not _G.NXToast or (_G.NXEntrada and _G.NXEntrada.activa)) and os.clock() - t0 < 60 do task.wait(0.5) end
+		if _G._NXHttp ~= H then return end
+		if _G.NXToast then pcall(_G.NXToast, "shield", (_G._NX_PROXY_URL() == "" and "OPSEC: falta NX_key.txt." or "OPSEC: el worker falló.") .. " Consulta directa: Roblox ve tu IP.") end
+	end)
+end
 _G._NXHttp.raw = function(url)
 	local domain = url:match("https?://([^/]+)")
 	local body, statusCode
+	-- Presupuesto TOTAL de peticiones de este GET, sumando worker y directo.
+	-- Antes cada vía tenía 3 intentos propios y un 429 acababa en 9 peticiones.
+	local quedan = 3
 
 	-- [SEGURIDAD] Proxy externo SOLO como respaldo: se intenta primero la petición
 	-- directa a Roblox. Al proxy solo viaja {method,url}; nunca cookies ni CSRF.
-	local function tryProxy()
-		if not (httpRequest and _G._NX_shouldProxy and _G._NX_shouldProxy(url)) then return nil end
+	local function tryProxy(intentos)
+		if quedan <= 0 or not (httpRequest and _G._NX_shouldProxy and _G._NX_shouldProxy(url)) then return nil end
 		local pBody, pStatus
 		local proxyUrl = _G._NX_PROXY_URL()
 		local proxyKey = _G._NX_PROXY_KEY()
-		for attempt = 1, 3 do
+		intentos = math.min(intentos, quedan)
+		for attempt = 1, intentos do
+			quedan = quedan - 1
+			pBody, pStatus = nil, nil
 			local proxyBody = {
 				method = "GET",
 				url = url,
@@ -1023,7 +1102,7 @@ _G._NXHttp.raw = function(url)
 			end
 			local sc = tonumber(pStatus)
 			if not (sc == 429 or sc == 502 or sc == 503 or sc == 504) then break end
-			if attempt < 3 then
+			if attempt < intentos then
 				local waitTime = 0.5 * attempt
 				if sc == 429 and res and res.Headers then
 					for k, v in pairs(res.Headers) do
@@ -1053,13 +1132,13 @@ _G._NXHttp.raw = function(url)
 	local opsec = (store.opsec ~= false)
 	local isRbx = domain and (domain == "roblox.com" or domain:sub(-11) == ".roblox.com")
 	if opsec and isRbx then
-		local pb, ps = tryProxy()
+		local pb, ps = tryProxy(2)
 		if pb and tonumber(ps) ~= 429 then return pb, ps end
 	end
 
 	if domain and _G._NX_authFailed and _G._NX_authFailed[url] then
 		if (os.clock() - _G._NX_authFailed[url]) < 120 then
-			local pb, ps = tryProxy()
+			local pb, ps = tryProxy(2)
 			if pb then return pb, ps end
 			return nil, 403
 		else
@@ -1068,7 +1147,13 @@ _G._NXHttp.raw = function(url)
 	end
 
 	if httpRequest then
-		for attempt = 1, 3 do
+		-- Sin OPSEC se reserva una petición para el worker, que aquí va de respaldo.
+		local reserva = (not opsec and _G._NX_shouldProxy and _G._NX_shouldProxy(url)) and 1 or 0
+		local intentos = quedan - reserva
+		if opsec and isRbx then _G._NXHttp.avisarDirecta() end
+		for attempt = 1, intentos do
+			quedan = quedan - 1
+			body, statusCode = nil, nil
 			local ok, res = pcall(httpRequest, {Url = url, Method = "GET"})
 			if ok and res then
 				body = res.Body
@@ -1076,7 +1161,7 @@ _G._NXHttp.raw = function(url)
 			end
 			local sc = tonumber(statusCode)
 			if not (sc == 429 or sc == 502 or sc == 503 or sc == 504) then break end
-			if attempt < 3 then
+			if attempt < intentos then
 				local waitTime = 0.4 * attempt
 				if sc == 429 and res and res.Headers then
 					for k, v in pairs(res.Headers) do
@@ -1101,7 +1186,8 @@ _G._NXHttp.raw = function(url)
 		-- [OPSEC] game:HttpGet sale por el cliente de Roblox y puede adjuntar tu
 		-- sesión: la consulta quedaría ligada a TU cuenta. Bloqueado para Roblox.
 		local ok, res = false, nil
-		if not (opsec and isRbx) then
+		if quedan > 0 and not (opsec and isRbx) then
+			quedan = quedan - 1
 			ok, res = pcall(function() return game:HttpGet(url) end)
 		end
 		if ok and type(res) == "string" and res ~= "" then
@@ -1111,7 +1197,7 @@ _G._NXHttp.raw = function(url)
 		end
 	end
 	if body == nil or body == "" or tonumber(statusCode) == 429 then
-		local pb, ps = tryProxy()
+		local pb, ps = tryProxy(1)
 		if pb then return pb, ps end
 	end
 	if body == nil or body == "" then return nil, statusCode or "connection_failure" end
@@ -1135,27 +1221,10 @@ local function rawGet(url)
 	fl = {}
 	H.inflight[url] = fl
 
-	local host = url:match("https?://([^/]+)") or ""
-	local cd = H.cool[host]
-	if cd and cd > os.clock() then task.wait(math.min(cd - os.clock(), 10)) end
-
-	local t0 = os.clock()
-	while H.active >= H.MAX and (os.clock() - t0) < 15 do task.wait(0.05) end
-	H.active = H.active + 1
-	local ok, b, st = pcall(H.raw, url)
-	H.active = math.max(0, H.active - 1)
-	if not ok then b, st = nil, "error" end
+	local b, st = H.turno(url, function() return H.raw(url) end)
 
 	if type(b) == "string" and b:match("^%s*<!?[%a]") then b = nil; st = st or "html" end
 	local sc = tonumber(st)
-	H.coolN = H.coolN or {}
-	if sc == 429 then
-		local n = (H.coolN[host] or 0) + 1
-		H.coolN[host] = n
-		H.cool[host] = os.clock() + math.min(2 ^ n, 30)   -- backoff exponencial, tope 30 s
-	elseif sc and sc >= 200 and sc < 300 then
-		H.coolN[host] = nil
-	end
 	if b and (sc == nil or (sc >= 200 and sc < 300)) and #b < 262144 then
 		-- Lo caducado se suelta cada TTL (las URL con "?v=hora" nunca se repiten y
 		-- se quedaban ocupando memoria). Tope: 300 respuestas u 8 MB.
@@ -1188,6 +1257,7 @@ end
 
 local function apiPost(url, payload)
 	if not httpRequest then return nil, "no_http_request" end
+	return _G._NXHttp.turno(url, function()
 
 	local function send(targetUrl, headers, bodyStr)
 		local ok, res = pcall(httpRequest, { Url = targetUrl, Method = "POST", Headers = headers, Body = bodyStr })
@@ -1214,6 +1284,7 @@ local function apiPost(url, payload)
 	if opsec then
 		local d, st = porWorker()
 		if d then return d, st end
+		_G._NXHttp.avisarDirecta()
 	end
 
 	-- 1) Directo a Roblox
@@ -1227,6 +1298,7 @@ local function apiPost(url, payload)
 		if pData then return pData, pStatus end
 	end
 	return data, status
+	end)
 end
 
 -- POST autenticado con token CSRF (X-CSRF-TOKEN). Los endpoints que MODIFICAN
@@ -2121,6 +2193,19 @@ do
 		return true, faltan
 	end
 
+	-- ¿Llegó todo lo que podía llegar? Decide si el perfil se guarda en caché.
+	-- Badges sin permiso no cuenta: Roblox exige sesión y repetir da lo mismo.
+	function S.completo(data)
+		if data._timedOut then return false end
+		local r = data._integrity
+		for field, info in pairs(r and r.fields or {}) do
+			if info.status ~= "ok" and not (field == "Badges" and data._badgesSinPermiso) then
+				return false
+			end
+		end
+		return true
+	end
+
 	-- Lista legible de lo que falló (la usa el panel y la tarjeta de integridad).
 	function S.problemas(data)
 		local r = (data and data._integrity) or S.run
@@ -2665,7 +2750,12 @@ local function computeTrust(data)
 	local function add(pts, txt) score = score + pts; reasons[#reasons + 1] = txt end
 
 	-- Antigüedad (máx 25)
-	if days >= 1825 then add(25, "Cuenta de 5+ años (+25)")
+	-- Dato ausente (nil) = desconocido: no suma ni resta, y al final se reescala.
+	local sinDato, falta = {}, 0
+	local function ausente(nombre, max) sinDato[#sinDato + 1] = nombre; falta = falta + max end
+
+	if data.AccountAge == "No disponible" then ausente("antigüedad", 25)
+	elseif days >= 1825 then add(25, "Cuenta de 5+ años (+25)")
 	elseif days >= 730 then add(19, "Cuenta de 2+ años (+19)")
 	elseif days >= 365 then add(13, "Más de 1 año (+13)")
 	elseif days >= 90  then add(7,  "Algunos meses (+7)")
@@ -2681,7 +2771,13 @@ local function computeTrust(data)
 	if games >= 3 then act = act + 10
 	elseif games >= 1 then act = act + 5 end
 	act = math.min(act, 25)
-	if data.Badges == nil then
+	if data.Badges == nil and data.CreatedGames == nil then
+		ausente("badges y juegos", 25)
+	elseif data.CreatedGames == nil then
+		-- Sin dato de juegos: solo badges (máx 15), reescalado a 25.
+		act = math.floor(act / 15 * 25 + 0.5)
+		add(act, "Actividad (solo badges; juegos no disponibles) (+" .. act .. ")")
+	elseif data.Badges == nil then
 		-- Sin dato de badges: solo juegos (máx 10), reescalado a 25.
 		act = math.floor(act / 10 * 25 + 0.5)
 		add(act, "Actividad (solo juegos; badges no disponibles) (+" .. act .. ")")
@@ -2690,27 +2786,37 @@ local function computeTrust(data)
 	end
 
 	-- Amigos (máx 15) — peso reducido
-	if friends >= 50 then add(15, "Muchos amigos (+15)")
+	if data.Friends == nil then ausente("amigos", 15)
+	elseif friends >= 50 then add(15, "Muchos amigos (+15)")
 	elseif friends >= 10 then add(10, "Amigos normales (+10)")
 	elseif friends >= 1 then add(5, "Pocos amigos (+5)")
 	else add(0, "0 amigos (+0)") end
 
 	-- Grupos (máx 15)
-	if groups >= 5 then add(15, "Varios grupos (+15)")
+	if data.Groups == nil then ausente("grupos", 15)
+	elseif groups >= 5 then add(15, "Varios grupos (+15)")
 	elseif groups >= 1 then add(8, "Algún grupo (+8)")
 	else add(0, "0 grupos (+0)") end
 
 	-- Favoritos (máx 5)
-	if favs >= 5 then add(5, "Favoritos (+5)")
+	if data.Favorites == nil then ausente("favoritos", 5)
+	elseif favs >= 5 then add(5, "Favoritos (+5)")
 	elseif favs >= 1 then add(2, "Algún favorito (+2)") end
 
 	-- Verificado (máx 10)
 	if verified then add(10, "Insignia verificada (+10)") end
 
-	-- PENALIZACIÓN: cuenta vieja pero "fantasma"
+	-- Reescala lo conocido al máximo del modelo (95 puntos).
+	if falta > 0 then
+		local extra = math.floor(score * 95 / (95 - falta) + 0.5) - score
+		add(extra, "Sin dato de " .. table.concat(sinDato, ", ") .. ": se reescala el resto (+" .. extra .. ")")
+	end
+
+	-- PENALIZACIÓN: cuenta vieja pero "fantasma" (solo con ceros confirmados)
 	local ghost = (days >= 730) and badges == 0 and groups == 0 and games == 0 and favs == 0
+		and data.Groups ~= nil and data.CreatedGames ~= nil and data.Favorites ~= nil
 	if ghost then
-		local penalty = (friends <= 1) and 25 or 15
+		local penalty = (data.Friends ~= nil and friends <= 1) and 25 or 15
 		add(-penalty, "Cuenta antigua sin actividad (-" .. penalty .. ")")
 	end
 
@@ -2798,7 +2904,7 @@ local function computeInfluence(data, rap)
 	elseif followers >= 25 then score = score + 10
 	elseif followers >= 5 then score = score + 4 end
 
-	if followers >= 10 then
+	if followers >= 10 and data.Following ~= nil then
 		local ratio = followers / math.max(following, 1)
 		if ratio >= 5 then score = score + 12
 		elseif ratio >= 2 then score = score + 8
@@ -2828,6 +2934,10 @@ local function computeInfluence(data, rap)
 	elseif score >= 50 then level, color = "Alto", C.good
 	elseif score >= 30 then level, color = "Medio", C.warn
 	elseif score >= 15 then level, color = "Bajo", C.warn end
+	-- Aquí todo suma: si falta un dato, la cifra es un mínimo y se dice.
+	if data.Followers == nil or data.Following == nil or data.Groups == nil or data.CreatedGames == nil then
+		level = level .. " (mínimo)"
+	end
 	return score, level, color
 end
 
@@ -2858,7 +2968,9 @@ local function computeAltRisk(data)
 
 	-- 1) ANTIGÜEDAD (25%): cuanto más nueva, más riesgo
 	local ageRisk
-	if days <= 3 then ageRisk = 100; note("Cuenta de " .. days .. " día(s)")
+	local edadOk = data.AccountAge ~= "No disponible"
+	if not edadOk then ageRisk = 0; note("Antigüedad no disponible (no puntúa)")
+	elseif days <= 3 then ageRisk = 100; note("Cuenta de " .. days .. " día(s)")
 	elseif days <= 7 then ageRisk = 92; note("Cuenta de menos de 1 semana")
 	elseif days <= 14 then ageRisk = 82; note("Cuenta de menos de 2 semanas")
 	elseif days <= 30 then ageRisk = 66; note("Cuenta de menos de 1 mes")
@@ -2876,16 +2988,20 @@ local function computeAltRisk(data)
 	if games >= 1 then act = act + 2 end
 	if favs >= 10 then act = act + 2 elseif favs >= 1 then act = act + 1 end
 	if groups >= 5 then act = act + 2 elseif groups >= 1 then act = act + 1 end
-	act = math.min(act, 8)
-	-- Badges desconocidas (Roblox exige sesión): NO se leen como 0. Se puntúa
-	-- la actividad sobre lo que sí se sabe (máx 6 sin badges) y se reescala a 8.
-	if data.Badges == nil then act = math.min(act / 6 * 8, 8) end
+	-- Un dato desconocido NO se lee como 0: se puntúa sobre lo que sí se sabe
+	-- (máx 4 badges + 2 juegos + 2 favoritos + 2 grupos, tope 8) y se reescala a 8.
+	local actMax = (data.Badges ~= nil and 4 or 0) + (data.CreatedGames ~= nil and 2 or 0)
+		+ (data.Favorites ~= nil and 2 or 0) + (data.Groups ~= nil and 2 or 0)
+	act = math.min(act / math.clamp(actMax, 1, 8) * 8, 8)
 	local activityRisk = math.clamp(100 - act * 12.5, 0, 100)
 	if data.Badges == nil then note("Badges no disponibles (no puntúan)")
 	elseif badges == 0 then note("Sin badges") end
-	if groups == 0 then note("0 grupos") end
-	if favs == 0 then note("0 favoritos") end
-	if games == 0 then note("Sin experiencias creadas") end
+	if data.Groups == nil then note("Grupos no disponibles (no puntúan)")
+	elseif groups == 0 then note("0 grupos") end
+	if data.Favorites == nil then note("Favoritos no disponibles (no puntúan)")
+	elseif favs == 0 then note("0 favoritos") end
+	if data.CreatedGames == nil then note("Experiencias no disponibles (no puntúan)")
+	elseif games == 0 then note("Sin experiencias creadas") end
 
 	-- 3) RED SOCIAL (20%): amigos + seguidores
 	local soc = 0
@@ -2894,13 +3010,15 @@ local function computeAltRisk(data)
 	elseif friends >= 1 then soc = soc + 0.5 end
 	if followers >= 100 then soc = soc + 2 elseif followers >= 10 then soc = soc + 1.5
 	elseif followers >= 1 then soc = soc + 0.5 end
-	soc = math.min(soc, 5)
-	local socialRisk = math.clamp(100 - soc * 20, 0, 100)
-	if friends == 0 then note("0 amigos")
+	local socMax = (data.Friends ~= nil and 3 or 0) + (data.Followers ~= nil and 2 or 0)
+	local socialRisk = math.clamp(100 - soc / math.max(socMax, 1) * 100, 0, 100)
+	if data.Friends == nil then note("Amigos no disponibles (no puntúan)")
+	elseif friends == 0 then note("0 amigos")
 	elseif friends <= 1 then note(friends .. " amigo") end
-	if followers == 0 then note("0 seguidores") end
+	if data.Followers == nil then note("Seguidores no disponibles (no puntúan)")
+	elseif followers == 0 then note("0 seguidores") end
 	-- crecimiento desbalanceado: sigue a muchos pero nadie le sigue
-	if following >= 30 and followers == 0 then note("Sigue a muchos pero sin seguidores") end
+	if following >= 30 and data.Followers ~= nil and followers == 0 then note("Sigue a muchos pero sin seguidores") end
 
 	-- 4) PERFIL (15%): personalización (descripción + items equipados)
 	local prof, profMax = 0, 2.5
@@ -2923,9 +3041,25 @@ local function computeAltRisk(data)
 	elseif prevNames >= 1 then historyRisk = 10          -- historial real
 	else historyRisk = 50; note("Historial vacío u oculto (neutro)") end   -- dic 2026: ocultable, 200 + [] indistinguible
 
-	local raw = ageRisk * 0.25 + activityRisk * 0.25 + socialRisk * 0.20
-		+ profileRisk * 0.15 + verifyRisk * 0.10 + historyRisk * 0.05
-	local score = math.clamp(math.floor(raw + 0.5), 0, 100)
+	-- Áreas sin ningún dato: fuera de la media (su peso se reparte entre el resto).
+	local areas = {
+		{ "Antigüedad", ageRisk, 25, edadOk },
+		{ "Actividad", activityRisk, 25, actMax > 0 },
+		{ "Red social", socialRisk, 20, socMax > 0 },
+		{ "Perfil", profileRisk, 15, true },
+		{ "Verificación", verifyRisk, 10, true },
+		{ "Historial", historyRisk, 5, true },
+	}
+	local suma, pesos, breakdown = 0, 0, {}
+	for _, a in ipairs(areas) do
+		if a[4] then suma = suma + a[2] * a[3]; pesos = pesos + a[3] end
+	end
+	for _, a in ipairs(areas) do
+		if a[4] then
+			breakdown[#breakdown + 1] = { a[1], math.floor(a[2] + 0.5), math.floor(a[3] * 100 / pesos + 0.5) }
+		end
+	end
+	local score = math.clamp(math.floor(suma / pesos + 0.5), 0, 100)
 
 	local level, color = "Muy Bajo", C.good
 	if score >= 81 then level, color = "Muy Alto", C.bad
@@ -2933,14 +3067,6 @@ local function computeAltRisk(data)
 	elseif score >= 41 then level, color = "Medio", C.warn
 	elseif score >= 21 then level, color = "Bajo", C.good end
 
-	local breakdown = {
-		{ "Antigüedad", math.floor(ageRisk + 0.5), 25 },
-		{ "Actividad", math.floor(activityRisk + 0.5), 25 },
-		{ "Red social", math.floor(socialRisk + 0.5), 20 },
-		{ "Perfil", math.floor(profileRisk + 0.5), 15 },
-		{ "Verificación", math.floor(verifyRisk + 0.5), 10 },
-		{ "Historial", math.floor(historyRisk + 0.5), 5 },
-	}
 	return score, level, color, factors, breakdown
 end
 
@@ -2961,8 +3087,12 @@ local function computeActivity(data)
 	if favs >= 10 then score = score + 15 elseif favs >= 1 then score = score + 7 end
 	if groups >= 5 then score = score + 15 elseif groups >= 1 then score = score + 7 end
 	if playing then score = score + 20 end
-	-- Sin dato de badges (máx 35): se reescala sobre los 65 puntos restantes.
-	if data.Badges == nil then score = math.floor(score / 65 * 100 + 0.5) end
+	-- Lo que no se sabe no cuenta como 0: se reescala sobre los puntos conocidos.
+	local maximo = (data.Badges ~= nil and 35 or 0) + (data.CreatedGames ~= nil and 15 or 0)
+		+ (data.Favorites ~= nil and 15 or 0) + (data.Groups ~= nil and 15 or 0)
+		+ (data.PresenceType ~= nil and 20 or 0)
+	if maximo == 0 then return 0, "Sin datos", C.subtext end
+	score = math.floor(score / maximo * 100 + 0.5)
 
 	score = math.clamp(score, 0, 100)
 	local level, color = "Inactiva", C.subtext
@@ -3236,6 +3366,7 @@ local function gatherData(userId)
 			badgesSinPermiso = true
 			return nil
 		end
+		if st == 429 then return nil end   -- saturado: insistir lo empeora
 		if result == nil then
 			task.wait(0.3)
 			result = countPaged("https://badges.roblox.com/v1/users/" .. userId .. "/badges")
@@ -3609,6 +3740,11 @@ local HIDE_KEY = Enum.KeyCode.RightShift
 local guiHidden = false
 local NXWin = {}
 NXWin.analyzing = false
+-- Tecla del análisis rápido. Va aquí arriba porque Ajustes la lee al construirse.
+function NXWin.teclaAnalisis()
+	local ok, k = pcall(function() return Enum.KeyCode[store.analyzeKey or "R"] end)
+	return ok and k or Enum.KeyCode.R
+end
 local function setHidden(h)
 	if _G.NXEntrada.cerrando then return end
 	local antes = guiHidden
@@ -3625,7 +3761,7 @@ local function setHidden(h)
 end
 track(UserInputService.InputBegan:Connect(function(input, processed)
 	if processed or UserInputService:GetFocusedTextBox() then return end
-	if input.KeyCode == HIDE_KEY then
+	if input.KeyCode == HIDE_KEY and not NXWin.capturando then
 		setHidden(not guiHidden)
 	end
 end))
@@ -3727,6 +3863,7 @@ end
 
 local function setAnimationsEnabled(on)
 	ANIM.enabled = on and true or false
+	TweenService.activo = ANIM.enabled
 	if not ANIM.enabled then cancelAllInfinites() end
 	if _G.NXHeadTags and _G.NXHeadTags.SetAnimationsEnabled then
 		pcall(_G.NXHeadTags.SetAnimationsEnabled, ANIM.enabled)
@@ -3779,9 +3916,15 @@ do
 		return g
 	end
 
+	-- 'lugar' puede ser la ScreenGui o el velo de una ventana emergente.
+	local function activo(lugar)
+		if lugar:IsA("LayerCollector") then return lugar.Enabled end
+		return lugar.Parent ~= nil and lugar.Visible
+	end
+
 	function E.entrar(lugar, dy, dur, piezas)
 		local ok, g
-		if ANIM.enabled and lugar and lugar.Enabled then ok, g = pcall(agrupar, lugar, 1, dy, piezas) end
+		if ANIM.enabled and lugar and activo(lugar) then ok, g = pcall(agrupar, lugar, 1, dy, piezas) end
 		if not ok then
 			for _, inst in ipairs(piezas) do
 				if grupos[inst] then soltar(grupos[inst]) end
@@ -3808,7 +3951,7 @@ do
 			if grupos[inst] and grupos[inst].saliendo then return end   -- ya se está cerrando
 			if inst.Parent and inst.Visible then visibles[#visibles + 1] = inst end
 		end
-		if #visibles == 0 or not ANIM.enabled or not lugar.Enabled then alFinal(); return end
+		if #visibles == 0 or not ANIM.enabled or not activo(lugar) then alFinal(); return end
 		local ok, g = pcall(agrupar, lugar, 0, 0, visibles)
 		if not ok then alFinal(); return end
 		g.saliendo = true
@@ -3820,6 +3963,81 @@ do
 			pcall(alFinal)
 			soltar(g)
 		end)
+	end
+
+	-- Ventana emergente: el velo se oscurece y la tarjeta (w x h) aparece con fundido y
+	-- un deslizamiento corto; al cerrar, al revés. En pantallas pequeñas se reduce
+	-- entera para que nada quede cortado. Devuelve la función que la cierra.
+	function E.modal(velo, card, w, h, oscuro)
+		local esc = Instance.new("UIScale", card)
+		local function escala()
+			local s = gui.AbsoluteSize
+			return math.clamp(math.min((s.X - 24) / w, (s.Y - 24) / h), 0.4, 1)
+		end
+		esc.Scale = escala() * 0.95
+		motionTween(esc, TweenInfo.new(0.28, Enum.EasingStyle.Quint, Enum.EasingDirection.Out), { Scale = escala() })
+		motionTween(velo, TweenInfo.new(0.2), { BackgroundTransparency = oscuro })
+		E.entrar(velo, 16, 0.28, { card })
+		local cerrando = false
+		velo:GetPropertyChangedSignal("AbsoluteSize"):Connect(function()
+			if not cerrando then esc.Scale = escala() end
+		end)
+		return function(alFinal)
+			if cerrando then return end
+			cerrando = true
+			motionTween(velo, TweenInfo.new(0.24), { BackgroundTransparency = 1 })
+			motionTween(esc, TweenInfo.new(0.24, Enum.EasingStyle.Quad, Enum.EasingDirection.In), { Scale = escala() * 0.96 })
+			E.salir(velo, 12, { card }, function()
+				velo:Destroy()
+				if alFinal then alFinal() end
+			end)
+		end
+	end
+
+	-- Botón de cerrar con icono gráfico: el PNG de las demás ventanas y, mientras no
+	-- esté descargado, una X dibujada con dos barras.
+	function E.botonCerrar(parent, z, alPulsar)
+		local x = Instance.new("TextButton", parent)
+		x.Name = "Cerrar"
+		x.Size = UDim2.fromOffset(30, 30)
+		x.AnchorPoint = Vector2.new(1, 0)
+		x.Text = ""
+		x.AutoButtonColor = false
+		x.BorderSizePixel = 0
+		x.BackgroundTransparency = 1
+		x.ZIndex = z
+		themed(x, "BackgroundColor3", "bad")
+		Instance.new("UICorner", x).CornerRadius = UDim.new(0, 8)
+		local barras = {}
+		for i, giro in ipairs({ 45, -45 }) do
+			local l = Instance.new("Frame", x)
+			l.AnchorPoint = Vector2.new(0.5, 0.5)
+			l.Position = UDim2.fromScale(0.5, 0.5)
+			l.Size = UDim2.fromOffset(15, 2)
+			l.Rotation = giro
+			l.BorderSizePixel = 0
+			l.ZIndex = z
+			themed(l, "BackgroundColor3", "text")
+			Instance.new("UICorner", l).CornerRadius = UDim.new(1, 0)
+			barras[i] = l
+		end
+		local ico = Instance.new("ImageLabel", x)
+		ico.AnchorPoint = Vector2.new(0.5, 0.5)
+		ico.Position = UDim2.fromScale(0.5, 0.5)
+		ico.Size = UDim2.fromOffset(22, 22)
+		ico.BackgroundTransparency = 1
+		ico.ScaleType = Enum.ScaleType.Fit
+		ico.ZIndex = z
+		themed(ico, "ImageColor3", "text")
+		task.spawn(function()
+			if not _G.NXEsperaIcono("close", ico) or not ico.Parent then return end
+			ico.Image = _G.NXIcons.close
+			for _, l in ipairs(barras) do l.Visible = false end
+		end)
+		x.MouseEnter:Connect(function() motionTween(x, TweenInfo.new(0.15), { BackgroundTransparency = 0.6 }) end)
+		x.MouseLeave:Connect(function() motionTween(x, TweenInfo.new(0.15), { BackgroundTransparency = 1 }) end)
+		x.MouseButton1Click:Connect(alPulsar)
+		return x
 	end
 
 	function E.cancelar(inst)                             -- la deja puesta, sin animar
@@ -4261,6 +4479,7 @@ do
 		-- (alguna protección apagada o faltan datos), rojo si algo falló.
 		local st = Shield.estado()
 		local color = (st == "error" and C.bad) or (st == "partial" and C.warn) or C.good
+		if not shieldsOn and st == "loading" then color = C.warn end   -- falta una: aún no es verde
 		if not (Shield.flags.api or Shield.flags.data) then color = C.bad end
 		if shieldIco and shieldIco.Parent then
 			shieldIco.ImageColor3 = color
@@ -4268,6 +4487,7 @@ do
 	end
 	Shield.onChange(refreshShieldBtn)
 	onRepaint(refreshShieldBtn)
+	refreshShieldBtn()                            -- al arrancar: las protecciones pueden venir apagadas de otra sesión
 	task.spawn(function()
 		if not _G.NXEsperaIcono("shield", shieldIco) then return end
 		if shieldIco and shieldIco.Parent then
@@ -4360,7 +4580,7 @@ do
 	local introScale = Instance.new("UIScale", main)
 	introScale.Scale = 1
 	local maximized, prevSize, prevPos = false, nil, nil
-	local windowCollapsed, savedCollapseSize = false, nil
+	local windowCollapsed, savedCollapseSize, sizeTween = false, nil, nil
 
 	-- Smoosh al arrastrar: UIScale propio, independiente de los tweens de tamaño
 	-- de maximizar/colapsar (varios UIScale sobre el mismo objeto multiplican su
@@ -4389,15 +4609,14 @@ do
 	end
 
 	function NXWin.toggleCollapse()
-		if windowCollapsed then
-			windowCollapsed = false
-			motionTween(main, TweenInfo.new(0.28, Enum.EasingStyle.Quint, Enum.EasingDirection.Out), { Size = savedCollapseSize or main.Size })
-		else
-			savedCollapseSize = main.Size
-			windowCollapsed = true
-			motionTween(main, TweenInfo.new(0.28, Enum.EasingStyle.Quint, Enum.EasingDirection.Out),
-				{ Size = UDim2.new(main.Size.X.Scale, main.Size.X.Offset, 0, 40) })
-		end
+		-- A mitad de una animación main.Size es una altura intermedia: no se guarda.
+		local enCurso = sizeTween and sizeTween.PlaybackState == Enum.PlaybackState.Playing
+		if sizeTween then sizeTween:Cancel() end
+		if not windowCollapsed and not (enCurso and savedCollapseSize) then savedCollapseSize = main.Size end
+		windowCollapsed = not windowCollapsed
+		local t = savedCollapseSize
+		sizeTween = motionTween(main, TweenInfo.new(0.28, Enum.EasingStyle.Quint, Enum.EasingDirection.Out),
+			{ Size = windowCollapsed and UDim2.new(t.X.Scale, t.X.Offset, 0, 40) or t })
 	end
 
 	function NXWin.toggleMaximize()
@@ -5137,10 +5356,9 @@ local function showLinkModal(url)
 	overlay.BorderSizePixel = 0
 	overlay.ZIndex = 50
 	overlay.Active = true                                 -- no deja pasar clics
-	motionTween(overlay, TweenInfo.new(0.18), { BackgroundTransparency = 0.5 })
 
 	local box = Instance.new("Frame", overlay)
-	box.Size = UDim2.new(1, -40, 0, 0)
+	box.Size = UDim2.new(0, 440, 0, 0)
 	box.AutomaticSize = Enum.AutomaticSize.Y
 	box.AnchorPoint = Vector2.new(0.5, 0.5)
 	box.Position = UDim2.new(0.5, 0, 0.5, 0)
@@ -5149,31 +5367,26 @@ local function showLinkModal(url)
 	box.ClipsDescendants = false
 	box.ZIndex = 51
 	themed(box, "BackgroundColor3", "elevated")
-	local boxMaxSz = Instance.new("UISizeConstraint", box)
-	boxMaxSz.MaxSize = Vector2.new(440, math.huge)
 	Instance.new("UICorner", box).CornerRadius = DS.corner.lg
 	local boxStroke = Instance.new("UIStroke", box)
 	boxStroke.Color = C.border; boxStroke.Thickness = 1; boxStroke.Transparency = 0.1
 	themed(boxStroke, "Color", "border")
 
-	local bScale = Instance.new("UIScale", box); bScale.Scale = 0.88
-	motionTween(bScale, TweenInfo.new(0.24, Enum.EasingStyle.Quint, Enum.EasingDirection.Out), { Scale = 1 })
-
 	local bPad = Instance.new("UIPadding", box)
 	bPad.PaddingTop = UDim.new(0, 20); bPad.PaddingBottom = UDim.new(0, 20)
 	bPad.PaddingLeft = UDim.new(0, 20); bPad.PaddingRight = UDim.new(0, 20)
 	local bLay = Instance.new("UIListLayout", box)
-	bLay.Padding = UDim.new(0, DS.space.md); bLay.SortOrder = Enum.SortOrder.LayoutOrder
+	bLay.Padding = UDim.new(0, 12); bLay.SortOrder = Enum.SortOrder.LayoutOrder
 	bLay.HorizontalAlignment = Enum.HorizontalAlignment.Center
 
 	local headRow = Instance.new("Frame", box)
 	headRow.LayoutOrder = 0
-	headRow.Size = UDim2.new(1, 0, 0, 28)
+	headRow.Size = UDim2.new(1, 0, 0, 30)
 	headRow.BackgroundTransparency = 1
 	headRow.ZIndex = 52
 
 	local checkIcon = Instance.new("Frame", headRow)
-	checkIcon.Size = UDim2.new(0, 28, 0, 28)
+	checkIcon.Size = UDim2.new(0, 30, 0, 30)
 	checkIcon.BackgroundColor3 = C.good
 	checkIcon.BackgroundTransparency = 0.82
 	checkIcon.BorderSizePixel = 0
@@ -5189,8 +5402,8 @@ local function showLinkModal(url)
 	checkLbl.ZIndex = 52
 
 	local mtitle = Instance.new("TextLabel", headRow)
-	mtitle.Size = UDim2.new(1, -36, 1, 0)
-	mtitle.Position = UDim2.new(0, 36, 0, 0)
+	mtitle.Size = UDim2.new(1, -80, 1, 0)                 -- deja libre el botón de cerrar
+	mtitle.Position = UDim2.new(0, 40, 0, 0)
 	mtitle.BackgroundTransparency = 1
 	mtitle.Font = Enum.Font.GothamBold
 	mtitle.TextSize = DS.text.lg
@@ -5209,7 +5422,7 @@ local function showLinkModal(url)
 	info.TextSize = DS.text.md
 	info.TextColor3 = C.subtext
 	info.Text = "No se puede abrir el navegador desde aquí, "
-		.. "pero el link YA está copiado en tu portapapeles."
+		.. "pero el link ya está copiado en tu portapapeles."
 	info.TextXAlignment = Enum.TextXAlignment.Left
 	info.TextYAlignment = Enum.TextYAlignment.Top
 	info.TextWrapped = true
@@ -5233,7 +5446,8 @@ local function showLinkModal(url)
 	stepsLbl.AutomaticSize = Enum.AutomaticSize.Y
 	stepsLbl.BackgroundTransparency = 1
 	stepsLbl.Font = Enum.Font.Gotham
-	stepsLbl.TextSize = DS.text.sm
+	stepsLbl.TextSize = DS.text.md
+	stepsLbl.LineHeight = 1.25
 	stepsLbl.TextColor3 = C.text
 	stepsLbl.Text = "1. Alt+Tab a tu navegador\n"
 		.. "2. Click en la barra de direcciones\n"
@@ -5245,7 +5459,9 @@ local function showLinkModal(url)
 
 	local urlBox = Instance.new("TextBox", box)
 	urlBox.LayoutOrder = 3
-	urlBox.Size = UDim2.new(1, 0, 0, 32)
+	urlBox.Size = UDim2.new(1, 0, 0, 0)
+	urlBox.AutomaticSize = Enum.AutomaticSize.Y           -- el link se ve entero, en las líneas que haga falta
+	urlBox.TextWrapped = true
 	urlBox.BackgroundColor3 = C.surface
 	urlBox.TextColor3 = C.accent
 	urlBox.Font = Enum.Font.Code
@@ -5254,16 +5470,14 @@ local function showLinkModal(url)
 	urlBox.TextEditable = false
 	urlBox.ClearTextOnFocus = false
 	urlBox.TextXAlignment = Enum.TextXAlignment.Left
-	urlBox.TextTruncate = Enum.TextTruncate.AtEnd
-	urlBox.ClipsDescendants = true
 	urlBox.BorderSizePixel = 0
 	urlBox.ZIndex = 52
 	themed(urlBox, "BackgroundColor3", "surface")
 	themed(urlBox, "TextColor3", "accent")
 	Instance.new("UICorner", urlBox).CornerRadius = DS.corner.sm
 	local urlPadding = Instance.new("UIPadding", urlBox)
-	urlPadding.PaddingLeft = UDim.new(0, 8)
-	urlPadding.PaddingRight = UDim.new(0, 8)
+	urlPadding.PaddingLeft = UDim.new(0, 12); urlPadding.PaddingRight = UDim.new(0, 12)
+	urlPadding.PaddingTop = UDim.new(0, 9); urlPadding.PaddingBottom = UDim.new(0, 9)
 
 	local btnRow = Instance.new("Frame", box)
 	btnRow.LayoutOrder = 4
@@ -5273,12 +5487,12 @@ local function showLinkModal(url)
 	local btnLay = Instance.new("UIListLayout", btnRow)
 	btnLay.FillDirection = Enum.FillDirection.Horizontal
 	btnLay.HorizontalAlignment = Enum.HorizontalAlignment.Right
-	btnLay.Padding = UDim.new(0, DS.space.md)
+	btnLay.Padding = UDim.new(0, 8)
 	btnLay.SortOrder = Enum.SortOrder.LayoutOrder
 
 	local copyBtn = Instance.new("TextButton", btnRow)
 	copyBtn.LayoutOrder = 1
-	copyBtn.Size = UDim2.new(0, 140, 0, 36)
+	copyBtn.Size = UDim2.new(0.5, -4, 0, 36)
 	copyBtn.BackgroundColor3 = C.surface
 	copyBtn.Text = "Copiar de nuevo"
 	copyBtn.Font = Enum.Font.GothamMedium
@@ -5296,7 +5510,7 @@ local function showLinkModal(url)
 	themed(cpyStroke, "Color", "border")
 	copyBtn.MouseButton1Click:Connect(function()
 		clipboard(url)
-		copyBtn.Text = "✓ Copiado"
+		copyBtn.Text = "Copiado"
 		copyBtn.BackgroundColor3 = C.good
 		copyBtn.TextColor3 = C.onAccent
 		task.delay(1.2, function()
@@ -5310,7 +5524,7 @@ local function showLinkModal(url)
 
 	local mCloseBtn = Instance.new("TextButton", btnRow)
 	mCloseBtn.LayoutOrder = 2
-	mCloseBtn.Size = UDim2.new(0, 140, 0, 36)
+	mCloseBtn.Size = UDim2.new(0.5, -4, 0, 36)
 	mCloseBtn.BackgroundColor3 = C.accent
 	mCloseBtn.Text = "Entendido"
 	mCloseBtn.Font = Enum.Font.GothamMedium
@@ -5324,14 +5538,16 @@ local function showLinkModal(url)
 	Instance.new("UICorner", mCloseBtn).CornerRadius = DS.corner.md
 
 	local escConn
+	local cerrarModal = _G.NXEntrada.modal(overlay, box, 440, 350, 0.5)
 	local function closeLink()
 		if escConn then escConn:Disconnect(); escConn = nil end
-		_G.NXEntrada.salir(gui, 0, { overlay }, function() overlay:Destroy() end)
+		cerrarModal()
 	end
 	escConn = track(UserInputService.InputBegan:Connect(function(input)
 		if input.KeyCode == Enum.KeyCode.Escape then closeLink() end
 	end))
 	mCloseBtn.MouseButton1Click:Connect(closeLink)
+	_G.NXEntrada.botonCerrar(headRow, 53, closeLink).Position = UDim2.new(1, 0, 0, 0)
 
 	overlay.InputBegan:Connect(function(input)
 		if input.UserInputType == Enum.UserInputType.MouseButton1
@@ -6756,18 +6972,14 @@ do
 
 	-- Contexto verificable de DÓNDE está pasando. Solo datos que existen de
 	-- verdad; nada se rellena a ojo.
+	local nombreExp                                       -- nombre de la experiencia (se pide una vez)
 	local function contexto()
 		local partes = {}
 		partes[#partes + 1] = "PlaceId: " .. tostring(game.PlaceId)
 		if game.JobId and game.JobId ~= "" then
 			partes[#partes + 1] = "Servidor (JobId): " .. game.JobId
 		end
-		local nombre
-		pcall(function()
-			nombre = game:GetService("MarketplaceService")
-				:GetProductInfo(game.PlaceId).Name
-		end)
-		if nombre then table.insert(partes, 1, "Experiencia: " .. nombre) end
+		if nombreExp then table.insert(partes, 1, "Experiencia: " .. nombreExp) end
 		return table.concat(partes, "\n")
 	end
 
@@ -6801,11 +7013,13 @@ do
 		velo.Text = ""
 		velo.AutoButtonColor = false
 		velo.ZIndex = Z.velo
-		motionTween(velo, TweenInfo.new(0.18), { BackgroundTransparency = 0.45 })
 
+		-- Medidas (px) sobre una tarjeta de 560 x 520 con margen de 16:
+		--   cabecera 14-52 · línea 60 · títulos 68-92 · columnas 98-418 · nota 426-456 · botones 466-502
 		local card = Instance.new("Frame", velo)
-		card.Size = UDim2.new(0, 540, 0, 430)
-		card.Position = UDim2.new(0.5, -270, 0.5, -215)
+		card.Size = UDim2.new(0, 560, 0, 520)
+		card.AnchorPoint = Vector2.new(0.5, 0.5)
+		card.Position = UDim2.new(0.5, 0, 0.5, 0)
 		card.BackgroundColor3 = C.bg
 		card.BorderSizePixel = 0
 		-- Active = true hace que la tarjeta ABSORBA el clic. Sin esto, un Frame
@@ -6814,25 +7028,18 @@ do
 		card.Active = true
 		card.ZIndex = Z.card
 		themed(card, "BackgroundColor3", "bg")
-		Instance.new("UICorner", card).CornerRadius = UDim.new(0, 10)
+		Instance.new("UICorner", card).CornerRadius = UDim.new(0, 12)
 		local cst = Instance.new("UIStroke", card)
 		cst.Color = C.accent; cst.Transparency = 0.4
 		themed(cst, "Color", "accent")
 
-		-- Aparición: escala 0.94 → 1 (transform, no tamaño en píxeles), 180 ms.
-		local esc = Instance.new("UIScale", card)
-		esc.Scale = 0.94
-		motionTween(esc, TweenInfo.new(0.18, Enum.EasingStyle.Quint, Enum.EasingDirection.Out), { Scale = 1 })
-
-		local function cerrar()
-			_G.NXEntrada.salir(gui, 0, { velo }, function() velo:Destroy() end)
-		end
-		track(velo.MouseButton1Click:Connect(cerrar))
+		local cerrar                                      -- se asigna al montar la ventana (abajo)
+		track(velo.MouseButton1Click:Connect(function() cerrar() end))
 
 		-- ── Cabecera ──
 		local head = Instance.new("TextLabel", card)
-		head.Size = UDim2.new(1, -56, 0, 26)
-		head.Position = UDim2.new(0, 14, 0, 12)
+		head.Size = UDim2.new(1, -78, 0, 20)
+		head.Position = UDim2.new(0, 16, 0, 14)
 		head.BackgroundTransparency = 1
 		head.Font = Enum.Font.GothamBold; head.TextSize = 16
 		head.TextColor3 = C.accent
@@ -6842,8 +7049,8 @@ do
 		themed(head, "TextColor3", "accent")
 
 		local sub = Instance.new("TextLabel", card)
-		sub.Size = UDim2.new(1, -56, 0, 16)
-		sub.Position = UDim2.new(0, 14, 0, 34)
+		sub.Size = UDim2.new(1, -78, 0, 16)
+		sub.Position = UDim2.new(0, 16, 0, 36)
 		sub.BackgroundTransparency = 1
 		sub.Font = Enum.Font.Gotham; sub.TextSize = 12
 		sub.TextColor3 = C.subtext
@@ -6853,31 +7060,34 @@ do
 		sub.ZIndex = Z.sobre
 		themed(sub, "TextColor3", "subtext")
 
-		local x = Instance.new("TextButton", card)
-		x.Size = UDim2.new(0, 28, 0, 28)                 -- objetivo de toque cómodo
-		x.Position = UDim2.new(1, -38, 0, 12)
-		x.BackgroundColor3 = C.card
-		x.Text = "X"
-		x.Font = Enum.Font.GothamBold; x.TextSize = 13
-		x.TextColor3 = C.text
-		x.BorderSizePixel = 0
-		x.AutoButtonColor = false
-		x.ZIndex = Z.sobre
-		Instance.new("UICorner", x).CornerRadius = UDim.new(0, 6)
-		themed(x, "BackgroundColor3", "card"); themed(x, "TextColor3", "text")
-		-- Hover: solo color, nunca escala (una escala aquí movería el layout).
-		track(x.MouseEnter:Connect(function()
-			motionTween(x, TweenInfo.new(0.15), { BackgroundColor3 = C.bad })
-		end))
-		track(x.MouseLeave:Connect(function()
-			motionTween(x, TweenInfo.new(0.15), { BackgroundColor3 = C.card })
-		end))
-		track(x.MouseButton1Click:Connect(cerrar))
+		_G.NXEntrada.botonCerrar(card, Z.sobre, function() cerrar() end).Position = UDim2.new(1, -16, 0, 16)
+
+		local raya = Instance.new("Frame", card)
+		raya.Size = UDim2.new(1, -32, 0, 1)
+		raya.Position = UDim2.new(0, 16, 0, 60)
+		raya.BorderSizePixel = 0
+		raya.BackgroundTransparency = 0.4
+		raya.ZIndex = Z.sobre
+		themed(raya, "BackgroundColor3", "border")
+
+		local function rotulo(txt, x, w)
+			local l = Instance.new("TextLabel", card)
+			l.Size = UDim2.new(0, w, 0, 24)
+			l.Position = UDim2.new(0, x, 0, 68)
+			l.BackgroundTransparency = 1
+			l.Font = Enum.Font.GothamBold; l.TextSize = 12
+			l.Text = txt
+			l.TextXAlignment = Enum.TextXAlignment.Left
+			l.ZIndex = Z.sobre
+			themed(l, "TextColor3", "subtext")
+		end
+		rotulo("Motivo", 16, 184)
+		rotulo("Descripción (editable)", 212, 220)
 
 		-- ── Columna izquierda: categorías ──
 		local izq = Instance.new("ScrollingFrame", card)
-		izq.Size = UDim2.new(0, 186, 1, -118)
-		izq.Position = UDim2.new(0, 14, 0, 60)
+		izq.Size = UDim2.new(0, 184, 0, 320)              -- caben los 9 motivos sin desplazar
+		izq.Position = UDim2.new(0, 16, 0, 98)
 		izq.BackgroundTransparency = 1
 		izq.BorderSizePixel = 0
 		izq.ScrollBarThickness = 3
@@ -6888,30 +7098,35 @@ do
 		izqLay.Padding = UDim.new(0, 4); izqLay.SortOrder = Enum.SortOrder.LayoutOrder
 
 		-- ── Columna derecha: variantes + vista previa editable ──
-		local varLbl = Instance.new("TextLabel", card)
-		varLbl.Size = UDim2.new(0, 320, 0, 16)
-		varLbl.Position = UDim2.new(0, 208, 0, 60)
-		varLbl.BackgroundTransparency = 1
-		varLbl.Font = Enum.Font.GothamBold; varLbl.TextSize = 11
-		varLbl.TextColor3 = C.subtext
-		varLbl.Text = "PLANTILLA"
-		varLbl.TextXAlignment = Enum.TextXAlignment.Left
-		varLbl.ZIndex = Z.sobre
-		themed(varLbl, "TextColor3", "subtext")
-
 		local varRow = Instance.new("Frame", card)
-		varRow.Size = UDim2.new(0, 320, 0, 26)
-		varRow.Position = UDim2.new(0, 208, 0, 78)
+		varRow.Size = UDim2.new(0, 102, 0, 24)            -- 3 ejemplos: 30 + 6 + 30 + 6 + 30
+		varRow.Position = UDim2.new(1, -118, 0, 68)
 		varRow.BackgroundTransparency = 1
 		varRow.ZIndex = Z.sobre
 		local varLay = Instance.new("UIListLayout", varRow)
 		varLay.FillDirection = Enum.FillDirection.Horizontal
+		varLay.HorizontalAlignment = Enum.HorizontalAlignment.Right
 		varLay.Padding = UDim.new(0, 6); varLay.SortOrder = Enum.SortOrder.LayoutOrder
 
-		local prev = Instance.new("TextBox", card)
-		prev.Size = UDim2.new(0, 320, 1, -186)
-		prev.Position = UDim2.new(0, 208, 0, 110)
-		prev.BackgroundColor3 = C.card
+		-- El texto va dentro de un scroll: una descripción larga ya no se sale.
+		local caja = Instance.new("ScrollingFrame", card)
+		caja.Size = UDim2.new(0, 332, 0, 320)
+		caja.Position = UDim2.new(0, 212, 0, 98)
+		caja.BackgroundColor3 = C.card
+		caja.BorderSizePixel = 0
+		caja.ScrollBarThickness = 3
+		caja.ScrollingDirection = Enum.ScrollingDirection.Y
+		caja.CanvasSize = UDim2.new(0, 0, 0, 0)
+		caja.AutomaticCanvasSize = Enum.AutomaticSize.Y
+		caja.ZIndex = Z.sobre
+		themed(caja, "BackgroundColor3", "card"); themed(caja, "ScrollBarImageColor3", "accent")
+		Instance.new("UICorner", caja).CornerRadius = UDim.new(0, 6)
+
+		local prev = Instance.new("TextBox", caja)
+		prev.Size = UDim2.new(1, 0, 0, 0)
+		prev.AutomaticSize = Enum.AutomaticSize.Y
+		Instance.new("UISizeConstraint", prev).MinSize = Vector2.new(0, 320)   -- toda la caja es pulsable
+		prev.BackgroundTransparency = 1
 		prev.Font = Enum.Font.Gotham; prev.TextSize = 12
 		prev.TextColor3 = C.text
 		prev.TextWrapped = true
@@ -6923,11 +7138,10 @@ do
 		prev.BorderSizePixel = 0
 		prev.Text = ""
 		prev.ZIndex = Z.sobre
-		themed(prev, "BackgroundColor3", "card"); themed(prev, "TextColor3", "text")
-		Instance.new("UICorner", prev).CornerRadius = UDim.new(0, 6)
+		themed(prev, "TextColor3", "text")
 		local ppad = Instance.new("UIPadding", prev)
-		ppad.PaddingTop = UDim.new(0, 6); ppad.PaddingLeft = UDim.new(0, 8)
-		ppad.PaddingRight = UDim.new(0, 8); ppad.PaddingBottom = UDim.new(0, 6)
+		ppad.PaddingTop = UDim.new(0, 10); ppad.PaddingLeft = UDim.new(0, 12)
+		ppad.PaddingRight = UDim.new(0, 12); ppad.PaddingBottom = UDim.new(0, 10)
 
 		local catSel, varSel = CATS[1], 1
 		local botonesCat, botonesVar = {}, {}
@@ -6948,9 +7162,12 @@ do
 			end
 		end
 
+		local generado = ""
 		local function refrescar()
-			prev.Text = P.textoReporte(data, catSel, varSel)
 			pintarCat(); pintarVar()
+			generado = P.textoReporte(data, catSel, varSel)
+			prev.Text = generado
+			caja.CanvasPosition = Vector2.new(0, 0)
 		end
 
 		local function construirVars()
@@ -6959,7 +7176,7 @@ do
 			for i = 1, #catSel.prompts do
 				local b = Instance.new("TextButton", varRow)
 				b.LayoutOrder = i
-				b.Size = UDim2.new(0, 34, 1, 0)
+				b.Size = UDim2.new(0, 30, 1, 0)
 				b.BackgroundColor3 = C.card
 				b.Text = tostring(i)
 				b.Font = Enum.Font.GothamBold; b.TextSize = 12
@@ -6979,9 +7196,12 @@ do
 		for i, cat in ipairs(CATS) do
 			local b = Instance.new("TextButton", izq)
 			b.LayoutOrder = i
-			b.Size = UDim2.new(1, -6, 0, 32)             -- 32px: cómodo de pulsar
+			b.Size = UDim2.new(1, 0, 0, 32)              -- 32px: cómodo de pulsar
 			b.BackgroundColor3 = C.card
-			b.Text = "  " .. cat.titulo
+			b.Text = cat.titulo
+			b.TextTruncate = Enum.TextTruncate.AtEnd
+			local bp = Instance.new("UIPadding", b)
+			bp.PaddingLeft = UDim.new(0, 12); bp.PaddingRight = UDim.new(0, 8)
 			b.Font = Enum.Font.Gotham; b.TextSize = 12
 			b.TextColor3 = C.text
 			b.TextXAlignment = Enum.TextXAlignment.Left
@@ -7000,8 +7220,8 @@ do
 
 		-- ── Pie: acciones ──
 		local copiar = Instance.new("TextButton", card)
-		copiar.Size = UDim2.new(0, 168, 0, 32)
-		copiar.Position = UDim2.new(0, 14, 1, -46)
+		copiar.Size = UDim2.new(0, 184, 0, 36)
+		copiar.Position = UDim2.new(0, 16, 0, 466)
 		copiar.BackgroundColor3 = C.surface
 		copiar.Text = "Copiar descripción"
 		copiar.Font = Enum.Font.GothamMedium; copiar.TextSize = 12
@@ -7013,17 +7233,17 @@ do
 		themed(copiar, "BackgroundColor3", "neutral"); themed(copiar, "TextColor3", "text")
 		track(copiar.MouseButton1Click:Connect(function()
 			clipboard(prev.Text)
-			copiar.Text = "✓ Copiado"
+			copiar.Text = "Copiado"
 			task.delay(1.2, function()
 				if copiar and copiar.Parent then copiar.Text = "Copiar descripción" end
 			end)
 		end))
 
 		local abrir = Instance.new("TextButton", card)
-		abrir.Size = UDim2.new(0, 320, 0, 32)
-		abrir.Position = UDim2.new(0, 208, 1, -46)
+		abrir.Size = UDim2.new(0, 332, 0, 36)
+		abrir.Position = UDim2.new(0, 212, 0, 466)
 		abrir.BackgroundColor3 = C.accent
-		abrir.Text = "Abrir reporte de Roblox →"
+		abrir.Text = "Abrir reporte de Roblox"
 		abrir.Font = Enum.Font.GothamBold; abrir.TextSize = 12
 		abrir.TextColor3 = C.onAccent
 		abrir.BorderSizePixel = 0
@@ -7043,7 +7263,7 @@ do
 					.. tostring(data.UserId) .. "&targetType=User"
 				local ok = openURL(url)
 				if abrir and abrir.Parent then
-					abrir.Text = "Abrir reporte de Roblox →"
+					abrir.Text = "Abrir reporte de Roblox"
 					abrir:SetAttribute("ocupado", nil)
 				end
 				if ok then
@@ -7051,16 +7271,17 @@ do
 					cerrar()
 				else
 					statusLabel.Text = "No se puede abrir directamente. El link está listo para copiar."
-					showLinkModal(url)
+					cerrar(function() showLinkModal(url) end)   -- primero se cierra: no se tapan
 				end
 			end)
 		end))
 
 		local pie = Instance.new("TextLabel", card)
-		pie.Size = UDim2.new(1, -28, 0, 14)
-		pie.Position = UDim2.new(0, 14, 1, -66)
+		pie.Size = UDim2.new(1, -32, 0, 30)
+		pie.Position = UDim2.new(0, 16, 0, 426)
+		pie.TextWrapped = true
 		pie.BackgroundTransparency = 1
-		pie.Font = Enum.Font.Gotham; pie.TextSize = 10
+		pie.Font = Enum.Font.Gotham; pie.TextSize = 11
 		pie.TextColor3 = C.subtext
 		pie.Text = "El reporte lo envías tú en la web de Roblox. Esta herramienta no manda nada en tu nombre."
 		pie.TextXAlignment = Enum.TextXAlignment.Left
@@ -7069,12 +7290,25 @@ do
 
 		construirVars()
 		refrescar()
+		cerrar = _G.NXEntrada.modal(velo, card, 560, 520, 0.45)
+		-- El nombre de la experiencia se pide aparte: antes la ventana salía vacía
+		-- hasta que Roblox respondía. Si ya editaste el texto, no se toca.
+		if not nombreExp then
+			task.spawn(function()
+				local ok, info = pcall(function()
+					return game:GetService("MarketplaceService"):GetProductInfo(game.PlaceId)
+				end)
+				if not (ok and type(info) == "table" and info.Name) then return end
+				nombreExp = info.Name
+				if velo.Parent and prev.Text == generado then refrescar() end
+			end)
+		end
 		-- Se publica el repintado del modal abierto. El listener de tema se
 		-- registra UNA sola vez (abajo, fuera de esta función): si se registrara
 		-- aquí, cada apertura del modal añadiría otro a repaintExtra, que no
 		-- tiene forma de quitarlos y se recorre entero en cada cambio de tema.
 		P._repintarModal = function()
-			if velo and velo.Parent then pcall(refrescar) end
+			if velo and velo.Parent then pintarCat(); pintarVar() end   -- solo colores: conserva lo que escribiste
 		end
 	end
 
@@ -8004,10 +8238,35 @@ do
 	local TRACKED = { "username", "displayName", "verified", "banned", "deleted",
 		"friends", "followers", "following", "groups", "badges" }
 
+	local CONTADORES = { friends = true, followers = true, following = true, groups = true, badges = true }
+
+	-- "100+" es una cota ("al menos 100"), no un valor exacto.
+	local function cota(v) return tonumber((tostring(v):match("^(%d+)%+$"))) end
+
+	-- ¿Son compatibles? Un dato ausente (nil) es "no se sabe", nunca un cambio.
+	local function mismo(f, a, b)
+		if a == nil or b == nil or tostring(a) == tostring(b) then return true end
+		if not CONTADORES[f] then return false end
+		local ca, cb = cota(a), cota(b)
+		if ca and cb then return true end
+		if ca then return (tonumber(b) or -1) >= ca end
+		if cb then return (tonumber(a) or -1) >= cb end
+		return false
+	end
+
+	-- De dos valores compatibles, el que más informa: exacto > cota mayor > nil.
+	local function mejor(viejo, nuevo)
+		if nuevo == nil then return viejo end
+		if viejo == nil then return nuevo end
+		local cv, cn = cota(viejo), cota(nuevo)
+		if cn and (not cv or cv > cn) then return viejo end
+		return nuevo
+	end
+
 	local function snapEqual(a, b)
 		if not a or not b then return false end
 		for _, f in ipairs(TRACKED) do
-			if tostring(a[f] or "") ~= tostring(b[f] or "") then return false end
+			if not mismo(f, a[f], b[f]) then return false end
 		end
 		return true
 	end
@@ -8024,7 +8283,7 @@ do
 			badges      = data.Badges,
 			verified    = (data.Verified == "Sí"),
 			banned      = (data.Banned == "Sí"),
-			deleted     = (data.IsDeleted == true),
+			deleted     = data.IsDeleted,   -- nil = no se pudo comprobar
 			collected_at = now,
 			first_seen   = now,
 			last_seen    = now,
@@ -8076,7 +8335,17 @@ do
 		entry.snapshots = snaps
 
 		local last = snaps[#snaps]
-		if snapEqual(last, snap) then
+		local igual = snapEqual(last, snap)
+		if last then   -- lo que esta vez no respondió conserva el último valor conocido
+			for _, f in ipairs(TRACKED) do
+				if mismo(f, last[f], snap[f]) then
+					local v = mejor(last[f], snap[f])
+					snap[f] = v
+					if igual then last[f] = v end
+				end
+			end
+		end
+		if igual then
 			last.last_seen = snap.last_seen
 		else
 			if last then snap.first_seen = snap.collected_at end
@@ -8103,7 +8372,7 @@ do
 		for _, f in ipairs(TRACKED) do
 			local o = prev[f]
 			local n = curr[f]
-			if tostring(o or "") ~= tostring(n or "") then
+			if not mismo(f, o, n) then
 				changes[#changes + 1] = {
 					field = f, old = o, new = n,
 					detected_at = curr.collected_at or os.time(),
@@ -8385,8 +8654,7 @@ do
 		local okS, last = pcall(readfile, REVAL_STAMP)
 		last = okS and tonumber(last) or 0
 		if (os.time() - last) > 43200 then
-			doReval = true
-			pcall(writefile, REVAL_STAMP, tostring(os.time()))
+			doReval = true   -- la marca se escribe al empezar a revisar, no aquí
 		end
 	end
 	-- Firma del set de iconos (deriva de BASE+ver, no mover).
@@ -8453,12 +8721,17 @@ do
 					if not doReval then return end
 					task.wait(6)
 					if _G.NXAlive == false then return end
+					-- Si el script se cierra antes de llegar aquí, la revisión no se da por hecha.
+					if REVAL_STAMP then
+						pcall(writefile, REVAL_STAMP, tostring(os.time()))
+						REVAL_STAMP = nil
+					end
 					local url = file:find("^https?://") and file or (BASE .. file:gsub(" ", "%%20"))
 					url = url .. "?v=" .. tostring(os.time())
 					local ok2, res = pcall(rawGet, url)
 					if ok2 and isImg(res) then
 						local okR, cached = pcall(readfile, localPath)
-						if not (okR and cached and #cached == #res) then
+						if not (okR and cached == res) then   -- contenido, no tamaño
 							pcall(delfile, localPath)
 							pcall(writefile, localPath, res)
 							local ok, asset = pcall(loadIcon, localPath)
@@ -8753,7 +9026,7 @@ do
 		return url
 	end
 
-	-- a = { texto, sub (opcional), id }
+	-- a = { texto, sub (opcional), id, progreso (opcional: textos que puede llegar a mostrar) }
 	local function dibujar(a, imagen)
 		local texto, sub = a.texto, a.sub
 		local ALTO, AV, MARGEN, TX = 64, 42, 24, 66
@@ -8765,6 +9038,7 @@ do
 		end
 		local medida = medir(texto, 17, Enum.Font.GothamBold)
 		if sub then medida = math.max(medida, medir(sub, 12, Enum.Font.GothamMedium)) end
+		for _, t in ipairs(a.progreso or {}) do medida = math.max(medida, medir(t, 17, Enum.Font.GothamBold)) end
 		local cam = workspace.CurrentCamera
 		local tope = math.max(200, math.min(440, ((cam and cam.ViewportSize.X) or 1280) - 48))
 		local ancho = math.clamp(math.ceil(medida) + TX + 26, math.min(240, tope), tope)
@@ -8882,8 +9156,30 @@ do
 			lbl.ZIndex = 6
 			themed(lbl, "TextColor3", rol)
 			lbl.Parent = vidrio
+			return lbl
 		end
-		linea("Texto", texto, 17, Enum.Font.GothamBold, "text", sub and 12 or 0, sub and 22 or ALTO)
+		local dosLineas = sub or a.progreso
+		local titulo = linea("Texto", texto, 17, Enum.Font.GothamBold, "text", dosLineas and 11 or 0, dosLineas and 22 or ALTO)
+		local ui
+		if a.progreso then
+			local pct = linea("Porcentaje", "0%", 12, Enum.Font.GothamBold, "subtext", 37, 14)
+			pct.AnchorPoint = Vector2.new(1, 0)
+			pct.Position = UDim2.new(1, -18, 0, 37)
+			pct.Size = UDim2.fromOffset(38, 14)
+			pct.TextXAlignment = Enum.TextXAlignment.Right
+			local pista = capa("Pista", 6, 0.86, vidrio)
+			pista.Position = UDim2.fromOffset(TX, 41)
+			pista.Size = UDim2.new(1, -(TX + 18 + 46), 0, 6)
+			themed(pista, "BackgroundColor3", "text")
+			redondo(pista, UDim.new(1, 0))
+			local barra = capa("Barra", 7, 0, pista)
+			barra.Size = UDim2.fromScale(0, 1)
+			themed(barra, "BackgroundColor3", "accent")
+			redondo(barra, UDim.new(1, 0))
+			local luzBarra = Instance.new("UIGradient", barra)   -- la punta, más clara
+			luzBarra.Color = ColorSequence.new(Color3.fromRGB(190, 190, 190), BLANCO)
+			ui = { titulo = titulo, pct = pct, barra = barra, tintes = { barra, borde, aro, luz } }
+		end
 		if sub then linea("Usuario", sub, 12, Enum.Font.GothamMedium, "subtext", 35, 16) end
 		raiz.Parent = avisos
 
@@ -8899,7 +9195,63 @@ do
 				end
 			end)
 		end
-		return raiz
+		return raiz, ui
+	end
+
+	-- Aviso con progreso del análisis rápido, en el mismo sitio que los de amigos (que
+	-- esperan a que termine). Devuelve { avanzar(0-1), terminar(bien, texto) }.
+	function B.progreso(plr, soloTexto)
+		if B.enCurso then B.enCurso.quitar() end
+		if ocupado then saltar = true end                 -- el que esté en pantalla sale ya
+		local nombre = B.limpiar(plr.DisplayName)
+		if nombre == "" then nombre = plr.Name end
+		local hecho, fallo = nombre .. " analyzed", "Couldn't analyze " .. nombre
+		local id = plr.UserId
+		local ok, raiz, ui = pcall(dibujar, {
+			texto = soloTexto or ("Analyzing " .. nombre .. "..."), id = id, progreso = { hecho, fallo },
+		}, fotos[id] or ("rbxthumb://type=AvatarHeadShot&id=%d&w=150&h=150"):format(id))
+		if not ok then
+			warn("[NX Analyzer] Aviso de análisis: " .. tostring(raiz))
+			return nil
+		end
+		local c = {}
+		local meta, visto, fin = 0.05, 0, nil
+		B.enCurso = c
+		function c.quitar()
+			if B.enCurso == c then B.enCurso = nil end
+			raiz:Destroy()
+		end
+		function c.avanzar(p) if not fin then meta = math.clamp(p, meta, 1) end end
+		function c.terminar(bien, texto)
+			if fin or not raiz.Parent then return end
+			fin = bien and "bien" or "mal"
+			if bien then meta = 1 end
+			ui.titulo.Text = texto or (bien and hecho or fallo)
+			if not bien then ui.pct.Text = "Error" end
+			for _, t in ipairs(ui.tintes) do
+				local prop = t:IsA("UIStroke") and "Color" or t:IsA("ImageLabel") and "ImageColor3" or "BackgroundColor3"
+				motionTween(t, TweenInfo.new(0.35, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), { [prop] = bien and C.good or C.bad })
+			end
+		end
+		task.spawn(function()
+			local t0, tFin = os.clock(), nil
+			while raiz.Parent do
+				local dt = task.wait() or 0.016
+				visto = ANIM.enabled and visto + (meta - visto) * math.min(1, dt * 7) or meta
+				if meta - visto < 0.004 then visto = meta end
+				ui.barra.Size = UDim2.fromScale(visto, 1)
+				if fin ~= "mal" then ui.pct.Text = math.floor(visto * 100 + 0.5) .. "%" end
+				if fin and visto == meta then tFin = tFin or os.clock() end
+				if tFin and os.clock() - tFin >= 1.8 or os.clock() - t0 > 70 then break end
+			end
+			if raiz.Parent and gui.Enabled and ANIM.enabled then
+				motionTween(raiz, TweenInfo.new(0.32, Enum.EasingStyle.Quad, Enum.EasingDirection.In),
+					{ GroupTransparency = 1, Position = UDim2.new(0.5, 0, 0, -36) })
+				task.wait(0.36)
+			end
+			c.quitar()
+		end)
+		return c
 	end
 
 	-- Un aviso termina de salir antes de que entre el siguiente: nunca comparten
@@ -8912,6 +9264,7 @@ do
 				local a = table.remove(cola, 1)
 				saltar = false
 				local imagen = foto(a.id)
+				while B.enCurso and gui.Parent do task.wait(0.1) end   -- el progreso ocupa el sitio
 				local raiz
 				if gui.Enabled and avisos.Parent and not saltar and not _G.NXEntrada.cerrando and (not a.plr or a.plr.Parent) then
 					local ok, res = pcall(dibujar, a, imagen)
@@ -8992,6 +9345,9 @@ do
 	end
 end
 
+-- Generación de búsqueda: va ANTES de render() para que sus guardas lean este
+-- local; declarada después, render() leía un global nil y nunca cortaban.
+local searchGen = 0
 local function render(data, skipEntrance)
 -- render·nx·b3f19 © dreennx
 	NXWin.entradas = {}        -- entradas en cola por pestaña (ver alAbrir)
@@ -9721,10 +10077,10 @@ local function render(data, skipEntrance)
 		table.insert(data._namesWaiters, cb)
 		if data._namesInflight then return end
 		data._namesInflight = true
+		-- Sin guarda de búsqueda: el resultado es de 'data' (se cachea con él) y
+		-- cortar aquí dejaría _namesInflight en true para siempre.
 		task.spawn(function()
-			if searchGen ~= renderGen then return end
 			local names, hasMore = getNameHistory(data.UserId)
-			if searchGen ~= renderGen then return end
 			data._namesCached = names or false
 			data._namesHasMore = hasMore or false
 			data._namesInflight = false
@@ -10798,12 +11154,52 @@ do
 	local DS = _G.NXDS
 	DS.makeToggleRow(settingsScroll,
 		"Modo OPSEC",
-		"Consultas a Roblox por el worker primero y nunca con la sesión del cliente. Más privado; puede ser algo más lento.",
+		"Consultas a Roblox por el worker primero y nunca con la sesión del cliente. Más privado; puede ser algo más lento. Si el worker falla se consulta directo y se avisa.",
 		store.opsec ~= false, 5, function(on)
 			store.opsec = on
 			saveStore()
 			_G._NXHttp.cache = {}; _G._NXHttp.n = 0; _G._NXHttp.bytes = 0   -- no reutilizar respuestas del otro modo
 		end)
+end
+
+-- ====================== AJUSTES · DESBLOQUEAR FPS ======================
+-- Apagado por defecto. setfpscap(0) = sin límite. Al apagarlo se vuelve al límite
+-- de los ajustes de Roblox (o a 60 si no se puede leer).
+do
+	local DS = _G.NXDS
+	local soportado = type(setfpscap) == "function"
+
+	local function aplicar(on)
+		local cap = 0
+		if not on then
+			local ok, v = pcall(function() return UserSettings():GetService("UserGameSettings").FramerateCap end)
+			cap = (ok and type(v) == "number" and v > 0) and v or 60
+		end
+		return (pcall(setfpscap, cap))
+	end
+
+	local _, sw, setOn, _, estado
+	_, sw, setOn, _, estado = DS.makeToggleRow(settingsScroll,
+		"Desbloquear FPS",
+		"Quita el límite de FPS. Puede subir el consumo y la temperatura del equipo. Al apagarlo vuelve el límite de Roblox.",
+		soportado and store.fpsUnlock == true, 3, function(on)
+			if not aplicar(on) then
+				on = false
+				setOn(false, false)
+				estado.Text = "Falló"; estado.TextColor3 = C.bad
+			end
+			store.fpsUnlock = on
+			saveStore()
+		end)
+
+	if not soportado then
+		sw.Interactable = false
+		local function pintar() estado.Text = "No disponible"; estado.TextColor3 = C.subtext end
+		pintar()
+		onRepaint(pintar)
+	elseif store.fpsUnlock == true then
+		aplicar(true)
+	end
 end
 
 -- ====================== AJUSTES · NOTIFICACIÓN DE BIENVENIDA ======================
@@ -10861,6 +11257,68 @@ do
 		guardar()
 		B.mostrar()
 	end)
+end
+
+-- ====================== AJUSTES · ANÁLISIS RÁPIDO (tecla y notificación) ======================
+do
+	local DS = _G.NXDS
+	local card = DS.makeCard(settingsScroll, { order = 3, title = "Tecla de análisis rápido",
+		subtitle = "Analiza a la persona más cercana. Pulsa el botón y después la tecla que quieras. Un clic cancela." })
+	local boton = DS.makeButton(card, "", "primary", { size = UDim2.new(1, 0, 0, DS.h.button) })
+	boton.LayoutOrder = 3
+	-- Teclas que ya usan Roblox o el Analyzer.
+	local RESERVADAS = {}
+	for _, n in ipairs({ "Unknown", "W", "A", "S", "D", "Space", "Up", "Down", "Left", "Right", "Tab", "Return", "Slash",
+		"Backspace", "LeftControl", "RightControl", "LeftShift", "LeftAlt", "RightAlt", "LeftSuper", "RightSuper",
+		"BackSlash", "F9", "F11", "F12", HIDE_KEY.Name }) do RESERVADAS[n] = true end
+
+	local function nombreTecla()
+		local k = NXWin.teclaAnalisis()
+		local ok, t = pcall(function() return UserInputService:GetStringForKeyCode(k) end)
+		return ok and type(t) == "string" and t:match("%S") and t:upper() or k.Name
+	end
+	local function pintar() boton.Text = "Tecla actual: " .. nombreTecla() end
+	pintar()
+
+	local conn, turno = nil, 0
+	local function acabar(texto)
+		if conn then conn:Disconnect(); conn = nil end
+		turno = turno + 1
+		local mio = turno
+		if texto then
+			boton.Text = texto
+			task.delay(1.6, function() if turno == mio then pintar() end end)
+		else
+			pintar()
+		end
+		task.delay(0.1, function() if not conn then NXWin.capturando = nil end end)   -- esta pulsación no analiza
+	end
+	boton.MouseButton1Click:Connect(function()
+		if conn then return end
+		turno = turno + 1
+		local mio = turno
+		NXWin.capturando = true
+		boton.Text = "Pulsa una tecla..."
+		conn = track(UserInputService.InputBegan:Connect(function(input)
+			if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch
+				or input.KeyCode == Enum.KeyCode.Escape then acabar(); return end
+			if input.UserInputType ~= Enum.UserInputType.Keyboard then return end
+			local n = input.KeyCode.Name
+			if RESERVADAS[n] then acabar("Esa tecla ya está en uso. Elige otra."); return end
+			store.analyzeKey = n
+			saveStore()
+			acabar()
+		end))
+		task.delay(8, function() if conn and turno == mio then acabar() end end)
+	end)
+
+	DS.makeToggleRow(settingsScroll,
+		"Notificación de análisis rápido",
+		"Aviso superior con el progreso al analizar con la tecla. Si lo apagas, la tecla sigue funcionando sin avisar.",
+		store.analyzeNotify ~= false, 3, function(on)
+			store.analyzeNotify = on
+			saveStore()
+		end)
 end
 
 -- ====================== REPARAR RPA ======================
@@ -11582,6 +12040,7 @@ do
 	function M.onProfile()
 		if not alive then return end
 		profileDone = true
+		if NXWin.avance then pcall(NXWin.avance, 0.2) end
 		setStatus("Consultando APIs... 0/" .. #FETCH_KEYS)
 	end
 
@@ -11589,6 +12048,7 @@ do
 		if not alive then return end
 		fetchDone[key] = true
 		local n = countFetched()
+		if NXWin.avance then pcall(NXWin.avance, 0.2 + 0.7 * n / #FETCH_KEYS) end
 		setStatus("Consultando APIs... " .. n .. "/" .. #FETCH_KEYS)
 		if subStatusLbl then subStatusLbl.Text = n .. "/" .. #FETCH_KEYS end
 		if n >= #FETCH_KEYS then
@@ -11600,6 +12060,7 @@ do
 	function M.onValidation(state)
 		if not alive then return end
 		validationState = state
+		if NXWin.avance then pcall(NXWin.avance, 0.95) end
 	end
 
 	function M.finish(cb)
@@ -11643,7 +12104,7 @@ do
 				done()
 				motionTween(stage, TweenInfo.new(0.35, Enum.EasingStyle.Quint, Enum.EasingDirection.Out), { GroupTransparency = 1 })
 				motionTween(overlay, TweenInfo.new(0.35, Enum.EasingStyle.Quint, Enum.EasingDirection.Out), { BackgroundTransparency = 1 }, function()
-					destroyNow()
+					if miGen == gen then destroyNow() end   -- no cierra un escaneo más nuevo
 				end)
 			end)
 			if not spawnOk then
@@ -11759,6 +12220,7 @@ do
 					{ Size = UDim2.fromOffset(BAR_W, h) }
 				)
 				tw:Play()
+				registerInfiniteTween(tw)
 				bars[i].tween = tw
 			end)
 		end
@@ -11800,7 +12262,6 @@ function Shield.textoEstado(data)
 	return "✓ Listo."
 end
 
-local searchGen = 0
 local function unlockTabs()
 	NXWin.analyzing = false
 	for _, t in ipairs(tabs) do
@@ -11809,7 +12270,14 @@ local function unlockTabs()
 	end
 	paintTabs(false)
 end
-analyze = function(input)
+-- Avisa UNA vez del resultado a quien lanzó el análisis (análisis rápido).
+function NXWin.acabo(bien)
+	local fn = NXWin.alTerminar
+	NXWin.alTerminar, NXWin.avance = nil, nil
+	if fn then pcall(fn, bien) end
+end
+-- soloId: la entrada es un UserId seguro; nunca se prueba como nombre de usuario.
+analyze = function(input, soloId)
 	if analyzing then return end
 	input = (input or ""):gsub("%s", "")
 	if input == "" then return end
@@ -11839,7 +12307,10 @@ analyze = function(input)
 		if analyzing and searchGen == failsafeGen then
 			searchGen = searchGen + 1   -- invalida el resultado tardío (no pinta encima)
 			analyzing = false
+			if _G.NXScan then pcall(_G.NXScan.stop) end   -- quita la capa que tapaba el contenido
+			statusLabel.Text = "No disponible. Vuelve a intentarlo en un momento."
 			unlockTabs()
+			NXWin.acabo(false)
 			warn("[NX Analyzer] failsafe: analyzing liberado por timeout")
 		end
 	end)
@@ -11850,11 +12321,14 @@ analyze = function(input)
 		-- así). Aquí solo se decide QUÉ pintar (outData) y con qué estado (outStatus);
 		-- los mensajes de progreso ("Buscando…", "Consultando…") sí se ven durante.
 		local outData, outStatus = nil, "No disponible."
+		local fugasAntes = _G._NXHttp.fugas or 0
 		local ok, err = pcall(function()
 			local userId = nil
 			local asNum = tonumber(input)
 
-			if asNum then
+			if asNum and soloId then
+				userId = math.floor(asNum)
+			elseif asNum then
 				-- El input es numérico: intentar como UserID directo primero.
 				-- Si el validador lo acepta, se prueba contra la API; si la API
 				-- devuelve un perfil válido, se usa. Si NO, se trata como USERNAME
@@ -11879,10 +12353,16 @@ analyze = function(input)
 				end
 				userId = id
 			end
+			if mySearchGen ~= searchGen then return end   -- caducó resolviendo el nombre
 
 			-- CACHÉ CON CADUCIDAD (Shield.TTL): pasado ese tiempo se reconsulta.
 			local hit = profileCache[userId]
 			if hit and (os.time() - (hit._fetchedAt or 0)) < Shield.TTL then
+				-- Las tarjetas que fallaron (false) se reintentan al volver al perfil.
+				for _, k in ipairs({ "_itemsCached", "_groupsCached", "_badgesCached", "_namesCached", "_mutualCached" }) do
+					if hit[k] == false then hit[k] = nil end
+				end
+				if hit._rapCached == false and hit._rapMotivo == "sin_respuesta" then hit._rapCached = nil end
 				Shield.run = hit._integrity or Shield.run
 				outData = hit
 				outStatus = Shield.textoEstado(hit) .. " (caché)"
@@ -11897,7 +12377,8 @@ analyze = function(input)
 				outStatus = (motivo == "perfil_invalido" or motivo == "sin_respuesta")
 					and "No disponible." or "Usuario no encontrado."
 			else
-				setCached(userId, data)
+				-- Incompleto = no se guarda: volver a buscar reintenta lo que faltó.
+				if Shield.completo(data) then setCached(userId, data) end
 				outData = data
 				outStatus = Shield.textoEstado(data)
 				-- Historial de perfiles analizados (solo lo que se analizó BIEN).
@@ -11913,6 +12394,9 @@ analyze = function(input)
 			warn("[NX Analyzer] error en analyze: " .. tostring(err))
 		end
 
+		-- Búsqueda caducada: no toca el estado ni la animación de la actual.
+		if mySearchGen ~= searchGen then return end
+		if (_G._NXHttp.fugas or 0) > fugasAntes then outStatus = outStatus .. " · OPSEC: hubo consultas directas" end
 		statusLabel.Text = ""
 
 		-- La info se pinta SOLO cuando la animación ha terminado y desaparecido:
@@ -11931,6 +12415,9 @@ analyze = function(input)
 			pcall(function() statusLabel.Text = outStatus end)
 			analyzing = false
 			unlockTabs()
+			-- Mismo criterio que la animación de carga: incompleto o inválido = error.
+			local st = outData and outData._state
+			NXWin.acabo(renderOk and outData ~= nil and st ~= "error" and st ~= "incomplete")
 		end
 		if _G.NXScan then _G.NXScan.finish(paint) else paint() end
 	end)
@@ -12532,7 +13019,52 @@ _G.NXAnalyze = function(input, source)
 		end
 		showPage(profilePage)       -- ir a Perfil (ya pinta la pestaña activa)
 	end)
-	analyze(input)
+	analyze(input, source == "quick")   -- "quick" siempre trae un UserId
+end
+
+-- ====================== ANÁLISIS RÁPIDO: tecla (R por defecto) → persona más cercana ======================
+-- La tecla y la notificación se cambian en Ajustes (store.analyzeKey / store.analyzeNotify).
+do
+	local function posicion(plr)
+		local ok, p = pcall(function() return plr.Character:GetPivot().Position end)
+		return ok and p or nil
+	end
+	local function masCercano()
+		local cam = workspace.CurrentCamera
+		local yo = posicion(player) or (cam and cam.CFrame.Position)
+		if not yo then return nil end
+		local mejor, dist
+		for _, plr in ipairs(Players:GetPlayers()) do
+			local p = plr ~= player and posicion(plr)
+			if p then
+				local d = (p - yo).Magnitude
+				if not dist or d < dist then mejor, dist = plr, d end
+			end
+		end
+		return mejor
+	end
+	local function aviso(plr, texto)                      -- nil si está desactivado en Ajustes
+		if store.analyzeNotify == false then return nil end
+		return _G.NXBienvenida.progreso(plr, texto)
+	end
+	track(UserInputService.InputBegan:Connect(function(input, processed)
+		if input.KeyCode ~= NXWin.teclaAnalisis() or processed or NXWin.capturando then return end
+		if UserInputService:GetFocusedTextBox() or _G.NXEntrada.activa or _G.NXEntrada.cerrando then return end
+		if UserInputService:IsKeyDown(Enum.KeyCode.LeftControl) or UserInputService:IsKeyDown(Enum.KeyCode.RightControl) then return end
+		if NXWin.analyzing then return end                -- ya se está viendo el que hay en curso
+		local plr = masCercano()
+		if not plr then
+			local texto = "No one nearby to analyze"
+			local a = aviso(player, texto)
+			if a then a.terminar(false, texto) end
+			return
+		end
+		local a = aviso(plr)
+		NXWin.avance = a and a.avanzar
+		NXWin.alTerminar = function(bien) if a then a.terminar(bien) end end
+		_G.NXAnalyze(tostring(plr.UserId), "quick")
+		if not NXWin.analyzing then NXWin.acabo(false) end   -- no llegó a empezar
+	end))
 end
 
 -- ====================== QUICK ANALYZE (menú del juego al pulsar un jugador) ======================
@@ -12655,8 +13187,124 @@ do
 		for k, v in pairs(props) do pcall(function() e[k] = v end) end
 		return e
 	end
+	local function addNamed(inst, nombre, class, props)
+		local e = inst:FindFirstChild("nx_q_" .. nombre)
+		if not e then
+			e = Instance.new(class)
+			e.Name = "nx_q_" .. nombre
+			e.Parent = inst
+		end
+		for k, v in pairs(props) do pcall(function() e[k] = v end) end
+		return e
+	end
 	local function isGlow()
 		return THEMES[store.theme] and THEMES[store.theme]._glow or false
+	end
+	-- Hover suave: 'dentro' y 'fuera' devuelven las propiedades con el tema actual.
+	local function hover(st, boton, inst, dentro, fuera)
+		st.hov = st.hov or {}
+		if st.hov[boton] then return end
+		st.hov[boton] = true
+		local info = TweenInfo.new(0.16, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+		qc(boton.MouseEnter:Connect(function() motionTween(inst, info, dentro()) end))
+		qc(boton.MouseLeave:Connect(function() motionTween(inst, info, fuera()) end))
+	end
+
+	-- ── Entrada y salida ────────────────────────────────────────────────
+	-- El menú es del juego: sus piezas no se mueven ni cambian de padre. Se anima una
+	-- COPIA visual (sin scripts) y el menú real aparece al terminar.
+	function Q.mostrar(st)
+		for inst in pairs(st.ocultas or {}) do pcall(function() inst.Visible = true end) end
+		st.ocultas = nil
+	end
+	function Q.quitarCopia(st)
+		if st.copia then st.copia:Destroy(); st.copia = nil end
+	end
+	local PIEZAS = { "nx_q_sombra", "list", "exit" }
+	local function copiar(display, st)
+		local profile = display.bg.profile
+		local sg = Instance.new("ScreenGui")
+		st.copia = sg
+		sg.Name = "MenuCopia"
+		sg.ResetOnSpawn = false
+		sg.IgnoreGuiInset = display.IgnoreGuiInset
+		pcall(function() sg.ScreenInsets = display.ScreenInsets end)
+		sg.ZIndexBehavior = display.ZIndexBehavior
+		sg.DisplayOrder = display.DisplayOrder + 1
+		local marco = Instance.new("CanvasGroup", sg)
+		marco.Name = "marco"
+		marco.AnchorPoint = Vector2.new(0.5, 0.5)
+		marco.Position = UDim2.fromScale(0.5, 0.5)
+		marco.Size = UDim2.fromScale(1, 1)
+		marco.BackgroundTransparency = 1
+		marco.Interactable = false
+		Instance.new("UIScale", marco).Name = "escala"
+		for _, n in ipairs(PIEZAS) do
+			local o = profile:FindFirstChild(n)
+			if o and o.Visible or o and st.ocultas and st.ocultas[o] then
+				local tam = o.AbsoluteSize
+				if tam.X > 0 and tam.Y > 0 then
+					local c = o:Clone()
+					for _, d in ipairs(c:GetDescendants()) do
+						if d:IsA("LuaSourceContainer") or d:IsA("UIDragDetector") then d:Destroy() end
+					end
+					local centro = o.AbsolutePosition - display.AbsolutePosition + tam / 2
+					c.Name = "pieza"
+					c.AnchorPoint = Vector2.new(0.5, 0.5)
+					c.Position = UDim2.fromOffset(centro.X, centro.Y)
+					c.Size = UDim2.fromOffset(tam.X, tam.Y)
+					c.Visible = true
+					c.Parent = marco
+				end
+			end
+		end
+		sg.Parent = playerGui
+		return marco
+	end
+	function Q.animar(display, st, abrir)
+		st.turno = (st.turno or 0) + 1
+		local mio = st.turno
+		if not ANIM.enabled then Q.mostrar(st); Q.quitarCopia(st); return end
+		if abrir then
+			Q.quitarCopia(st)
+			st.ocultas = st.ocultas or {}
+			for _, n in ipairs(PIEZAS) do
+				local o = display.bg.profile:FindFirstChild(n)
+				if o and o.Visible then st.ocultas[o] = true; o.Visible = false end
+			end
+			task.spawn(function()
+				task.wait(); task.wait()                  -- el juego termina de poner nombre y avatar
+				if st.turno ~= mio then return end
+				local ok, marco = pcall(copiar, display, st)
+				if ok then
+					marco.GroupTransparency = 1
+					marco.escala.Scale = 0.94
+					marco.Position = UDim2.new(0.5, 0, 0.5, 18)
+					local info = TweenInfo.new(0.32, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
+					motionTween(marco, info, { GroupTransparency = 0, Position = UDim2.fromScale(0.5, 0.5) })
+					motionTween(marco.escala, info, { Scale = 1 })
+					task.wait(0.33)
+					if st.turno ~= mio then return end
+				end
+				Q.mostrar(st)
+				task.wait()                               -- el real ya está dibujado debajo
+				if st.turno == mio then Q.quitarCopia(st) end
+			end)
+			return
+		end
+		-- Cierre: el juego ya ocultó el menú; se despide la copia.
+		local marco = st.copia and st.copia:FindFirstChild("marco")
+		if not marco then
+			if st.ocultas then Q.mostrar(st); return end  -- se cerró antes de llegar a verse
+			local ok, m = pcall(copiar, display, st)
+			if not ok then Q.quitarCopia(st); return end
+			marco = m
+		end
+		Q.mostrar(st)
+		local info = TweenInfo.new(0.22, Enum.EasingStyle.Quad, Enum.EasingDirection.In)
+		motionTween(marco, info, { GroupTransparency = 1, Position = UDim2.new(0.5, 0, 0.5, 12) })
+		motionTween(marco.escala, info, { Scale = 0.96 })
+		task.delay(0.24, function() if st.turno == mio then Q.quitarCopia(st) end end)
 	end
 
 	-- Oculta el texto al momento y lo mantiene oculto si el juego lo repinta.
@@ -12703,8 +13351,8 @@ do
 		local DSx = _G.NXDS
 		-- Medidas compactas (rejilla de 4 px). Todo en Offset: tamaño fijo y
 		-- legible en cualquier resolución, en vez de % de pantalla.
-		local W, PAD, GAP = 340, 10, 8
-		local H_INFO, H_BTN, H_OPT, H_VOL = 76, 40, 32, 40
+		local W, PAD, GAP = 340, 12, 8
+		local H_INFO, H_BTN, H_OPT, H_VOL = 80, 42, 34, 40
 		local N_OPT = 3                      -- opciones de Grab visibles sin scroll
 		local H_GRAB = N_OPT * H_OPT + (N_OPT - 1) * 4 + 8
 		local H = PAD * 2 + H_INFO + H_BTN * 2 + H_GRAB + H_VOL + GAP * 4
@@ -12723,9 +13371,19 @@ do
 		setp(st, list, "CanvasPosition", Vector2.zero)
 		setp(st, list, "AutomaticCanvasSize", Enum.AutomaticSize.Y)
 		setp(st, list, "CanvasSize", UDim2.new())
-		addOnce(list, "UICorner", { CornerRadius = DSx.corner.md })
-		addOnce(list, "UIStroke", { Color = glow and Color3.new(1, 1, 1) or C.border,
-			Transparency = glow and 0.7 or 0.5, Thickness = 1, ApplyStrokeMode = Enum.ApplyStrokeMode.Border })
+		addOnce(list, "UICorner", { CornerRadius = DSx.corner.lg })
+		-- Vidrio: luz desde arriba en el fondo y en el borde, y sombra suave detrás.
+		addOnce(list, "UIGradient", { Rotation = 90,
+			Color = ColorSequence.new(Color3.new(1, 1, 1), Color3.fromRGB(205, 205, 212)) })
+		local filo = addOnce(list, "UIStroke", { Color = C.text, Transparency = 0.6, Thickness = 1,
+			ApplyStrokeMode = Enum.ApplyStrokeMode.Border })
+		addOnce(filo, "UIGradient", { Rotation = 90, Transparency = NumberSequence.new(0.1, 0.85) })
+		save(st, profile)
+		addNamed(profile, "sombra", "ImageLabel", { Active = false, BackgroundTransparency = 1,
+			Image = "rbxassetid://6014261993", ImageColor3 = Color3.new(), ImageTransparency = 0.5,
+			ScaleType = Enum.ScaleType.Slice, SliceCenter = Rect.new(49, 49, 450, 450),
+			AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.new(0.5, 0, 0.5, 4),
+			Size = UDim2.fromOffset(W + 44, H + 44), ZIndex = list.ZIndex - 1 })
 		addOnce(list, "UIPadding", { PaddingTop = UDim.new(0, PAD), PaddingBottom = UDim.new(0, PAD),
 			PaddingLeft = UDim.new(0, PAD), PaddingRight = UDim.new(0, PAD) })
 		local lay = list:FindFirstChildOfClass("UIListLayout")
@@ -12740,7 +13398,7 @@ do
 			setp(st, f, "BackgroundColor3", C[role or "surface"])
 			setp(st, f, "BackgroundTransparency", alpha or 0)
 			setp(st, f, "BorderSizePixel", 0)
-			addOnce(f, "UICorner", { CornerRadius = DSx.corner.sm })
+			addOnce(f, "UICorner", { CornerRadius = UDim.new(0, 10) })
 		end
 		local function txt(t, font, size, color, xAlign)
 			if not t then return end
@@ -12759,41 +13417,57 @@ do
 		local grab = list:FindFirstChild("grab")
 		local vol = list:FindFirstChild("volume")
 
-		-- Cabecera: avatar 48 px + nombre alineado a la izquierda.
+		-- Cabecera: avatar en su marco, nombre y @usuario.
 		if info then
 			box(info, H_INFO, "surface", glow and 0.35 or 0)
 			local av, nm = info:FindFirstChild("avatar"), info:FindFirstChild("name")
 			if av then
 				setp(st, av, "AnchorPoint", Vector2.new(0, 0.5))
-				setp(st, av, "Position", UDim2.new(0, 4, 0.5, 0))
-				setp(st, av, "Size", UDim2.fromOffset(68, 68))
-				setp(st, av, "BackgroundTransparency", 1)
+				setp(st, av, "Position", UDim2.new(0, 10, 0.5, 0))
+				setp(st, av, "Size", UDim2.fromOffset(60, 60))
+				setp(st, av, "BackgroundColor3", C.bg)
+				setp(st, av, "BackgroundTransparency", 0.25)
+				addOnce(av, "UICorner", { CornerRadius = UDim.new(0, 12) })
+				addOnce(av, "UIStroke", { Color = C.accent, Transparency = 0.35, Thickness = 1.5 })
 			end
 			if nm then
+				local id = targetId(display)
+				local plr = id and Players:GetPlayerByUserId(id)
 				setp(st, nm, "AnchorPoint", Vector2.new(0, 0))
-				setp(st, nm, "Position", UDim2.new(0, 80, 0, 0))
-				setp(st, nm, "Size", UDim2.new(1, -88, 1, 0))
-				txt(nm, Enum.Font.GothamBold, 20, C.text, Enum.TextXAlignment.Left)
+				setp(st, nm, "Position", UDim2.new(0, 84, 0, plr and 18 or 0))
+				setp(st, nm, "Size", UDim2.new(1, -96, plr and 0 or 1, plr and 24 or 0))
+				txt(nm, Enum.Font.GothamBold, 19, C.text, Enum.TextXAlignment.Left)
+				addNamed(info, "usuario", "TextLabel", { Visible = plr ~= nil, Text = plr and ("@" .. plr.Name) or "",
+					BackgroundTransparency = 1, Position = UDim2.fromOffset(84, 43), Size = UDim2.new(1, -96, 0, 18),
+					Font = Enum.Font.Gotham, TextSize = 13, TextColor3 = C.subtext, ZIndex = nm.ZIndex,
+					TextXAlignment = Enum.TextXAlignment.Left, TextTruncate = Enum.TextTruncate.AtEnd })
+			end
+			-- Otro jugador sin cerrar el menú: se actualiza el @usuario.
+			local pi = display:FindFirstChild("player_info")
+			if pi and pi:IsA("ValueBase") and st.pi ~= pi then
+				st.pi = pi
+				qc(pi.Changed:Connect(function() task.defer(function() pcall(Q.skin, display, st) end) end))
 			end
 		end
 
 		-- Botones de acción.
-		if clone then
-			box(clone, H_BTN, "surface", glow and 0.35 or 0)
-			local a = clone:FindFirstChild("activate")
-			if a then
-				setp(st, a, "Size", UDim2.new(1, 0, 1, 0)); setp(st, a, "Position", UDim2.new())
-				txt(a, Enum.Font.GothamMedium, 15, C.text)
-			end
+		local function accion(f, role, alpha, font, color)
+			if not f then return end
+			box(f, H_BTN, role, alpha)
+			addOnce(f, "UIGradient", { Rotation = 90,
+				Color = ColorSequence.new(Color3.new(1, 1, 1), Color3.fromRGB(218, 218, 224)) })
+			local borde = addOnce(f, "UIStroke", { Color = C.text, Transparency = 0.75, Thickness = 1,
+				ApplyStrokeMode = Enum.ApplyStrokeMode.Border })
+			addOnce(borde, "UIGradient", { Rotation = 90, Transparency = NumberSequence.new(0, 0.9) })
+			local a = f:FindFirstChild("activate")
+			if not a then return end
+			setp(st, a, "Size", UDim2.new(1, 0, 1, 0)); setp(st, a, "Position", UDim2.new())
+			txt(a, font, 15, color)
+			hover(st, a, f, function() return { BackgroundColor3 = DSx.lighten(C[role], 0.08) } end,
+				function() return { BackgroundColor3 = C[role] } end)
 		end
-		if st.btnFrame then
-			box(st.btnFrame, H_BTN, "accent", glow and 0.1 or 0)
-			local a = st.btnFrame:FindFirstChild("activate")
-			if a then
-				setp(st, a, "Size", UDim2.new(1, 0, 1, 0)); setp(st, a, "Position", UDim2.new())
-				txt(a, Enum.Font.GothamBold, 15, C.onAccent)
-			end
-		end
+		accion(clone, "surface", glow and 0.35 or 0, Enum.Font.GothamMedium, C.text)
+		accion(st.btnFrame, "accent", glow and 0.1 or 0, Enum.Font.GothamBold, C.onAccent)
 
 		-- Grab: lista compacta de opciones (3 visibles, el resto con scroll).
 		if grab then
@@ -12820,14 +13494,11 @@ do
 					for _, b in ipairs(gl:GetChildren()) do
 						if b:IsA("TextButton") then
 							setp(st, b, "BackgroundColor3", C.card or C.bg)
-							setp(st, b, "BackgroundTransparency", 0.4)
-							addOnce(b, "UICorner", { CornerRadius = UDim.new(0, 6) })
-							txt(b, Enum.Font.GothamMedium, 14, C.subtext)
-							if not b:GetAttribute("nx_q_hover") then
-								b:SetAttribute("nx_q_hover", true)
-								qc(b.MouseEnter:Connect(function() b.TextColor3 = C.text; b.BackgroundTransparency = 0.15 end))
-								qc(b.MouseLeave:Connect(function() b.TextColor3 = C.subtext; b.BackgroundTransparency = 0.4 end))
-							end
+							setp(st, b, "BackgroundTransparency", 0.45)
+							addOnce(b, "UICorner", { CornerRadius = UDim.new(0, 8) })
+							txt(b, Enum.Font.GothamMedium, 14, C.text)
+							hover(st, b, b, function() return { BackgroundColor3 = C.accent, BackgroundTransparency = 0.55 } end,
+								function() return { BackgroundColor3 = C.card or C.bg, BackgroundTransparency = 0.45 } end)
 						end
 					end
 				end
@@ -12839,6 +13510,10 @@ do
 			box(vol, H_VOL, "surface", glow and 0.35 or 0)
 			local knob = vol:FindFirstChild("drag")
 			if knob then
+				local riel = addNamed(vol, "riel", "Frame", { AnchorPoint = Vector2.new(0.5, 0.5),
+					Position = UDim2.fromScale(0.5, 0.5), Size = UDim2.new(1, -24, 0, 4), BorderSizePixel = 0,
+					BackgroundColor3 = C.text, BackgroundTransparency = 0.82, Active = false, ZIndex = knob.ZIndex - 1 })
+				addOnce(riel, "UICorner", { CornerRadius = UDim.new(1, 0) })
 				-- Ancho original: el script del juego calcula el volumen con él.
 				setp(st, knob, "Size", UDim2.new(knob.Size.X.Scale, knob.Size.X.Offset, 1, -8))
 				setp(st, knob, "Position", UDim2.new(knob.Position.X.Scale, knob.Position.X.Offset, 0, 4))
@@ -12851,7 +13526,7 @@ do
 				addOnce(knob, "UITextSizeConstraint", { MaxTextSize = 11, MinTextSize = 6 })
 				setp(st, knob, "TextWrapped", true)
 				setp(st, knob, "TextColor3", C.onAccent)
-				addOnce(knob, "UICorner", { CornerRadius = UDim.new(0, 6) })
+				addOnce(knob, "UICorner", { CornerRadius = UDim.new(0, 8) })
 				-- Icono incluido en el propio cliente de Roblox (blanco: se tiñe con el tema).
 				addOnce(knob, "ImageLabel", { AnchorPoint = Vector2.new(0.5, 0.5),
 					Position = UDim2.fromScale(0.5, 0.5), Size = UDim2.fromOffset(22, 22),
@@ -12889,6 +13564,9 @@ do
 	local function restore()
 		for display, st in pairs(Q.applied) do
 			pcall(function()
+				st.turno = (st.turno or 0) + 1            -- corta la animación en curso
+				Q.quitarCopia(st)
+				Q.mostrar(st)
 				if st.btnFrame then st.btnFrame:Destroy() end
 				if st.soltarEje then pcall(st.soltarEje) end
 				for inst, o in pairs(st.orig or {}) do
@@ -12913,7 +13591,16 @@ do
 		Q.applied = {}
 	end
 
+	-- Suelta el menú anterior: conexiones, copias y referencias.
+	local function soltarMenu()
+		for _, c in ipairs(Q.conns) do pcall(function() c:Disconnect() end) end
+		Q.conns = {}
+		restore()
+	end
+
 	local function hook(ctp)
+		if Q.parado then return end
+		soltarMenu()
 		local function try()
 			local d = ctp:FindFirstChild("display")
 			if d then pcall(apply, d) end
@@ -12924,7 +13611,14 @@ do
 		local bg0 = d0 and d0:FindFirstChild("bg")
 		if bg0 then
 			qc(bg0:GetPropertyChangedSignal("Visible"):Connect(function()
-				if bg0.Visible then Q.openedAt = os.clock(); task.defer(try) end
+				local abierto = bg0.Visible
+				if abierto then Q.openedAt = os.clock() end
+				task.defer(function()
+					if abierto then try() end
+					local st = Q.applied[d0]
+					if not st or bg0.Visible ~= abierto then return end
+					if not pcall(Q.animar, d0, st, abierto) then Q.mostrar(st); Q.quitarCopia(st) end
+				end)
 			end))
 			-- Clic fuera del panel (en el mundo 3D) → cerrar como lo haría "<".
 			qc(UserInputService.InputBegan:Connect(function(inp, gp)
@@ -12961,14 +13655,14 @@ do
 	local ctp = playerGui:FindFirstChild("click_the_player")
 	if ctp then hook(ctp) end
 	-- El juego puede recrearlo al reaparecer (ResetOnSpawn).
-	qc(playerGui.ChildAdded:Connect(function(c)
+	Q.vigia = playerGui.ChildAdded:Connect(function(c)
 		if c.Name == "click_the_player" then task.defer(hook, c) end
-	end))
+	end)
 
 	function Q.stop()
-		for _, c in ipairs(Q.conns) do pcall(function() c:Disconnect() end) end
-		Q.conns = {}
-		restore()
+		Q.parado = true
+		Q.vigia:Disconnect()
+		soltarMenu()
 	end
 	_G.NXQuick = Q
 end
@@ -13504,6 +14198,12 @@ do
 
     -- ---- decidir si un mensaje se muestra a ESTE usuario ----
     local shownSession = {}    -- ids ya mostrados en esta sesión (evita repetir al refrescar)
+    -- Sin "id" (o vacío) se identifica por su contenido: si no, el aviso salía de
+    -- nuevo en cada refresco e ignoraba "once". Editar el texto lo vuelve a mostrar.
+    local function idDe(m)
+        if m.id ~= nil and tostring(m.id) ~= "" then return tostring(m.id) end
+        return "auto:" .. table.concat({ tostring(m.type), tostring(m.title), tostring(m.body), tostring(m.image) }, "|")
+    end
     local function eligible(m)
         if type(m) ~= "table" then return false end
         if m.enabled == false then return false end
@@ -13517,11 +14217,9 @@ do
             for _, u in ipairs(tg) do if tonumber(u) == me then ok = true; break end end
             if not ok then return false end
         end
-        local id = m.id and tostring(m.id) or nil
-        if id then
-            if shownSession[id] then return false end
-            if m.once and seen[id] then return false end
-        end
+        local id = idDe(m)
+        if shownSession[id] then return false end
+        if m.once and seen[id] then return false end
         return true
     end
 
@@ -13542,8 +14240,9 @@ do
         task.spawn(function()
             for _, m in ipairs(arr) do
                 if eligible(m) then
-                    local id = m.id and tostring(m.id) or nil
-                    if id then shownSession[id] = true; if m.once then markSeen(id) end end
+                    local id = idDe(m)
+                    shownSession[id] = true
+                    if m.once then markSeen(id) end
                     do
                         while _G.NXEntrada.activa and gui.Parent do task.wait(0.2) end   -- tras la entrada
                         pcall(showToast, {
@@ -13695,7 +14394,7 @@ do
 
         -- TP AL TOCAR EL TAG: click normal sobre la pill/círculo de un jugador y
         -- te teletransportas a su posición (justo encima). false = desactivado.
-        TP_ON_CLICK       = false,
+        TP_ON_CLICK       = true,
         TP_COOLDOWN       = 0.4,   -- segundos mínimos entre TPs (anti-spam / anti doble-click).
 
         -- Visuals  (fondo oscuro estilo "tag NX": casi negro y sólido)
@@ -13703,7 +14402,12 @@ do
         PILL_BG_TRANSPARENCY  = 0,
         PILL_GRADIENT_TOP     = Color3.fromRGB(28, 28, 38),
         PILL_GRADIENT_BOTTOM  = Color3.fromRGB(4, 4, 6),
-        USERNAME_COLOR        = Color3.fromRGB(255, 255, 255),
+        USERNAME_COLOR        = Color3.fromRGB(178, 181, 190),
+        PILL_RADIUS           = 9,
+        STROKE_T              = 0.3,   -- borde de la pill
+        WELL_T                = 0.84,  -- fondo del icono
+        ROLE_STROKE_T         = 0.65,  -- contornos de texto: finos, para que se lea limpio
+        NAME_STROKE_T         = 0.8,
 
         ROLE_FONT       = Enum.Font.GothamBlack,
         ICON_FONT       = Enum.Font.GothamBold,
@@ -14211,12 +14915,15 @@ Animations.luxe = {
     --==========================================================================
     local function buildBillboard(player, tag)
         local isOwn = (player == Players.LocalPlayer)
+        -- Tags SOLO en blanco y negro (decisión de diseño): no se usa el color del rol.
+        local acento = Color3.fromRGB(255, 255, 255)
         local billboard = Instance.new("BillboardGui")
         billboard.Name          = "NXHeadTag_" .. player.UserId
         billboard.Size          = UDim2.fromOffset(360, 90)
         billboard.StudsOffset   = Vector3.new(0, CONFIG.STUDS_OFFSET_Y + (tag.priority or 0) * 0.003 + (isOwn and 0.01 or 0), 0)
         billboard.AlwaysOnTop   = CONFIG.ALWAYS_ON_TOP
         billboard.LightInfluence = 0
+        billboard.Active        = true               -- sin esto la pill no recibe clics
         billboard.MaxDistance   = (CONFIG.MAX_DISTANCE > 0) and CONFIG.MAX_DISTANCE or 1e4
         billboard.ClipsDescendants = false
 
@@ -14254,13 +14961,13 @@ Animations.luxe = {
         pill.Parent               = container
 
         local pillCorner = Instance.new("UICorner")
-        pillCorner.CornerRadius = UDim.new(0, 7)
+        pillCorner.CornerRadius = UDim.new(0, CONFIG.PILL_RADIUS)
         pillCorner.Parent = pill
 
         local pillStroke = Instance.new("UIStroke")
         pillStroke.Thickness       = 1
-        pillStroke.Color           = Color3.fromRGB(255, 255, 255)
-        pillStroke.Transparency    = 0.5
+        pillStroke.Color           = acento
+        pillStroke.Transparency    = CONFIG.STROKE_T
         pillStroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
         pillStroke.Parent          = pill
 
@@ -14271,7 +14978,7 @@ Animations.luxe = {
 
         local pillPad = Instance.new("UIPadding")
         pillPad.PaddingLeft   = UDim.new(0, 6)
-        pillPad.PaddingRight  = UDim.new(0, 14)
+        pillPad.PaddingRight  = UDim.new(0, 13)
         pillPad.PaddingTop    = UDim.new(0, 6)
         pillPad.PaddingBottom = UDim.new(0, 6)
         local pillMin = Instance.new("UISizeConstraint")
@@ -14284,38 +14991,41 @@ Animations.luxe = {
         hlist.VerticalAlignment   = Enum.VerticalAlignment.Center
         hlist.HorizontalAlignment = Enum.HorizontalAlignment.Left
         hlist.SortOrder           = Enum.SortOrder.LayoutOrder
-        hlist.Padding             = UDim.new(0, 7)
+        hlist.Padding             = UDim.new(0, 8)
         hlist.Parent              = pill
 
-        -- Icono base: el MISMO icono "Username" del grid de Identidad
-        -- (_G.NXIcons.username). Se espera a que el asset esté listo.
+        -- Etiqueta = "NX " + rol real (OWNER -> NX OWNER; USERS/MEMBER -> NX USER).
+        local rolTexto = string.upper(tostring(tag.tag or ""))
+        if rolTexto == "" or rolTexto == "USERS" or rolTexto == "MEMBER" or rolTexto == "INTEGRANTES" then rolTexto = "USER" end
+        if rolTexto:sub(1, 3) ~= "NX " then rolTexto = "NX " .. rolTexto end
+
+        -- Icono de persona para todos los roles (el escudo es solo de NX Shields).
+        -- Se espera a que el asset esté listo.
+        local iconKey = "username"
         local iconWell = Instance.new("Frame")
         iconWell.Name                   = "IconWell"
-        iconWell.Size                   = UDim2.fromOffset(26, 26)
-        iconWell.BackgroundColor3       = Color3.fromRGB(255, 255, 255)
-        iconWell.BackgroundTransparency = 1
+        iconWell.Size                   = UDim2.fromOffset(28, 28)
+        iconWell.BackgroundColor3       = acento
+        iconWell.BackgroundTransparency = CONFIG.WELL_T
+        iconWell.BorderSizePixel        = 0
         iconWell.LayoutOrder            = 1
         iconWell.Parent                 = pill
-        Instance.new("UICorner", iconWell).CornerRadius = UDim.new(0, 6)
+        Instance.new("UICorner", iconWell).CornerRadius = UDim.new(0, 7)
         local icon = Instance.new("ImageLabel")
         icon.Name                   = "Icon"
         icon.BackgroundTransparency = 1
         icon.AnchorPoint            = Vector2.new(0.5, 0.5)
         icon.Position               = UDim2.fromScale(0.5, 0.5)
-        icon.Size                   = UDim2.fromOffset(26, 26)
+        icon.Size                   = UDim2.fromOffset(22, 22)
         icon.ResampleMode           = Enum.ResamplerMode.Default
         icon.ScaleType              = Enum.ScaleType.Fit
-        icon.ImageColor3            = Color3.fromRGB(255, 255, 255)
-        icon.Image                  = (_G.NXIcons and _G.NXIcons.username) or ""
+        icon.ImageColor3            = acento
+        icon.Image                  = (_G.NXIcons and _G.NXIcons[iconKey]) or ""
         icon.Parent                 = iconWell
         if icon.Image == "" then
             task.spawn(function()
-                for _ = 1, 60 do
-                    if not icon.Parent then return end
-                    local a = _G.NXIcons and _G.NXIcons.username
-                    if a and a ~= "" then icon.Image = a; return end
-                    task.wait(0.25)
-                end
+                if not _G.NXEsperaIcono(iconKey, icon) then return end
+                if icon.Parent then icon.Image = _G.NXIcons[iconKey] end
             end)
         end
 
@@ -14335,25 +15045,19 @@ Animations.luxe = {
         role.Name                 = "Role"
         role.BackgroundTransparency = 1
         role.AutomaticSize        = Enum.AutomaticSize.XY
-        role.Font                 = CONFIG.ROLE_FONT
-        -- Etiqueta = "NX " + rol real (OWNER -> NX OWNER; USERS/MEMBER -> NX USER).
-        do
-            local r = string.upper(tostring(tag.tag or ""))
-            if r == "" or r == "USERS" or r == "USER" or r == "MEMBER" or r == "INTEGRANTES" then r = "USER" end
-            if r:sub(1, 3) ~= "NX " then r = "NX " .. r end
-            role.Text = r
-        end
-        role.TextSize             = 12
+        -- Misma familia en las dos líneas: el rol en ExtraBold, el nombre en Medium.
+        role.FontFace             = Font.new("rbxasset://fonts/families/BuilderSans.json", Enum.FontWeight.ExtraBold)
+        role.Text                 = rolTexto
+        role.TextSize             = 15
         role.TextTransparency     = 0
-        role.Font = CONFIG.ROLE_FONT   -- GothamBlack, la del tag original
         role.TextColor3           = Color3.fromRGB(255, 255, 255)
         role.LayoutOrder          = 1
         role.Parent               = textCol
 
         local roleStroke = Instance.new("UIStroke")
-        roleStroke.Thickness    = 0.8
+        roleStroke.Thickness    = 0.6
         roleStroke.Color        = Color3.fromRGB(0, 0, 0)
-        roleStroke.Transparency = 0.2
+        roleStroke.Transparency = CONFIG.ROLE_STROKE_T
         roleStroke.Parent       = role
 
         ----------------------------------------------------------------------
@@ -14367,18 +15071,17 @@ Animations.luxe = {
             username.Name                 = "Username"
             username.BackgroundTransparency = 1
             username.AutomaticSize        = Enum.AutomaticSize.XY
-            username.Font                 = CONFIG.USERNAME_FONT
             username.Text                 = "@" .. player.Name
-            username.TextSize             = 11
-            username.TextColor3           = Color3.fromRGB(150, 152, 160)
+            username.TextSize             = 13
+            username.TextColor3           = CONFIG.USERNAME_COLOR
             username.FontFace = Font.new("rbxasset://fonts/families/BuilderSans.json", Enum.FontWeight.Medium)
             username.LayoutOrder          = 2
             username.Parent               = textCol
 
             local nameStroke = Instance.new("UIStroke")
-            nameStroke.Thickness    = 1
+            nameStroke.Thickness    = 0.6
             nameStroke.Color        = Color3.fromRGB(0, 0, 0)
-            nameStroke.Transparency = 0.3
+            nameStroke.Transparency = CONFIG.NAME_STROKE_T
             nameStroke.Parent       = username
         end
 
@@ -14405,7 +15108,7 @@ Animations.luxe = {
 
         local circleGlow = Instance.new("UIStroke")
         circleGlow.Thickness    = 1.6
-        circleGlow.Color        = Color3.fromRGB(255, 255, 255)
+        circleGlow.Color        = acento
         circleGlow.Transparency = 0.15
         circleGlow.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
         circleGlow.Parent       = circle
@@ -14431,7 +15134,7 @@ Animations.luxe = {
         circleFallback.AnchorPoint            = Vector2.new(0.5, 0.5)
         circleFallback.Font                   = Enum.Font.GothamBlack
         circleFallback.TextScaled             = true
-        circleFallback.TextColor3             = tag.color
+        circleFallback.TextColor3             = acento
         circleFallback.Text                   = CONFIG.CIRCLE_LOGO
         circleFallback.ZIndex                 = 2
         local ciStroke = Instance.new("UIStroke")
@@ -14480,6 +15183,8 @@ Animations.luxe = {
             isFar       = false,
             transitioning = false,
             icon       = icon,
+            iconWell   = iconWell,
+            acento     = acento,
             role       = role,
             roleStroke = roleStroke,
             username   = username,
@@ -14495,6 +15200,19 @@ Animations.luxe = {
         local anim = Animations[tag.animation] or Animations.none
         if anim.init then
             pcall(anim.init, ctx, tag)
+        end
+        -- Los degradados de las animaciones añaden un tinte: se pasan a grises.
+        for _, dueno in ipairs({ role, pillStroke }) do
+            for _, g in ipairs(dueno:GetChildren()) do
+                if g:IsA("UIGradient") then
+                    local pts = {}
+                    for i, k in ipairs(g.Color.Keypoints) do
+                        local _, _, v = Color3.toHSV(k.Value)
+                        pts[i] = ColorSequenceKeypoint.new(k.Time, Color3.new(v, v, v))
+                    end
+                    g.Color = ColorSequence.new(pts)
+                end
+            end
         end
         ctx.anim = anim
 
@@ -14766,15 +15484,16 @@ Animations.luxe = {
                 ctx.container.Visible = true
                 ctx.pillScale.Scale = 1
                 ctx.pill.BackgroundTransparency = 0
-                if ctx.stroke then ctx.stroke.Transparency = 0.5 end
+                if ctx.stroke then ctx.stroke.Transparency = CONFIG.STROKE_T end
                 for _, lb in ipairs({ ctx.role, ctx.username }) do
                     if lb then
                         lb.TextTransparency = 0
                         local st = lb:FindFirstChildOfClass("UIStroke")
-                        if st then st.Transparency = (lb == ctx.role) and 0.2 or 0.3 end
+                        if st then st.Transparency = (lb == ctx.role) and CONFIG.ROLE_STROKE_T or CONFIG.NAME_STROKE_T end
                     end
                 end
                 if ctx.icon and ctx.icon:IsA("ImageLabel") then ctx.icon.ImageTransparency = 0 end
+                if ctx.iconWell then ctx.iconWell.BackgroundTransparency = CONFIG.WELL_T end
                 ctx.circle.BackgroundTransparency = 1
                 if ctx.circleGlow then ctx.circleGlow.Transparency = 1 end
                 ctx.circleScale.Scale = 0
@@ -14809,7 +15528,7 @@ Animations.luxe = {
             m.BorderSizePixel = 0; m.Visible = false; m.ZIndex = 0
             local c = Instance.new("UICorner", m); c.Name = "C"
             local k = Instance.new("UIStroke", m)
-            k.Color = Color3.fromRGB(255, 255, 255); k.Thickness = 1; k.Transparency = 0.5
+            k.Color = ctx.acento; k.Thickness = 1; k.Transparency = CONFIG.STROKE_T
             m.Parent = ctx._marco or ctx.billboard
             ctx._morph = m
         end
@@ -14827,14 +15546,15 @@ Animations.luxe = {
                 if lb then
                     set(lb, "TextTransparency", 0)
                     local st = lb:FindFirstChildOfClass("UIStroke")
-                    if st then set(st, "Transparency", (lb == ctx.role) and 0.2 or 0.3) end
+                    if st then set(st, "Transparency", (lb == ctx.role) and CONFIG.ROLE_STROKE_T or CONFIG.NAME_STROKE_T) end
                 end
             end
             if ctx.icon and ctx.icon:IsA("ImageLabel") then set(ctx.icon, "ImageTransparency", 0) end
+            if ctx.iconWell then set(ctx.iconWell, "BackgroundTransparency", CONFIG.WELL_T) end
         end
         local function pillFondo(on)
             ctx.pill.BackgroundTransparency = on and 0 or 1
-            if ctx.stroke then ctx.stroke.Transparency = on and 0.5 or 1 end
+            if ctx.stroke then ctx.stroke.Transparency = on and CONFIG.STROKE_T or 1 end
         end
         local function circuloOn(on)
             ctx.circle.Visible = on
@@ -14866,7 +15586,7 @@ Animations.luxe = {
             -- pill -> círculo: el contenido se apaga rápido, la forma se contrae.
             ctx.pillScale.Scale = 1
             pillFondo(false)
-            m.Size = midSize or pillSize; mc.CornerRadius = midRad or UDim.new(0, 7); m.Visible = true
+            m.Size = midSize or pillSize; mc.CornerRadius = midRad or UDim.new(0, CONFIG.PILL_RADIUS); m.Visible = true
             contenido(1)   -- contenido: corte instantáneo, sin fundido
             tw(m, SHAPE, { Size = circSize })
             tw(mc, SHAPE, { CornerRadius = UDim.new(0, S / 2) })
@@ -14885,7 +15605,7 @@ Animations.luxe = {
             ctx.pillScale.Scale = 1
             m.Size = midSize or circSize; mc.CornerRadius = midRad or UDim.new(0, S / 2); m.Visible = true
             tw(m, SHAPE, { Size = pillSize })
-            tw(mc, SHAPE, { CornerRadius = UDim.new(0, 7) })
+            tw(mc, SHAPE, { CornerRadius = UDim.new(0, CONFIG.PILL_RADIUS) })
             task.delay(0.24, function()
                 if ctx._lodGen ~= gen then return end
                 contenido(0)   -- aparece de una vez, ya en su sitio
@@ -15111,6 +15831,7 @@ Animations.luxe = {
     function NXHeadTags.SetTeleportEnabled(on)
         CONFIG.TP_ON_CLICK = on and true or false
     end
+    function NXHeadTags.IsTeleportEnabled() return CONFIG.TP_ON_CLICK end
 
     -- Muestra/oculta SOLO el tag de TU propio personaje, sin tocar a los demás
     -- (los tags del resto siguen igual). Lo usa el botón de la barra superior.
@@ -15177,18 +15898,18 @@ end
 	local Lighting   = game:GetService("Lighting")
 
 	-- ▼▼▼ AJUSTA AQUÍ (true/false para encender/apagar cada efecto) ▼▼▼
-	local isGlow = THEMES[store.theme] and THEMES[store.theme]._glow
+	-- Solo se ven con un tema de brillo: aplicarBrillo() los enciende o apaga al
+	-- cargar y en cada cambio de tema.
+	local isGlow = C._glow
 	local PRISM = {
-		neonBorder   = isGlow or false,
-		titleShimmer = isGlow or false,
-		headerLine   = isGlow or false,
+		neonBorder   = true,
+		titleShimmer = true,
+		headerLine   = true,
 		glassBlur    = false,
-		popOpen      = isGlow or false,
-		ripple       = isGlow or false,
+		popOpen      = true,
+		ripple       = true,
 		blurSize     = 0,
-		spinSpeed    = isGlow and 30 or 0,
-		strokeAlpha  = isGlow and 0.15 or 0.5,
-		strokeWidth  = isGlow and 1.8 or 1,
+		spinSpeed    = 30,
 	}
 	-- ▲▲▲ ───────────────────────────────────────────────────────── ▲▲▲
 
@@ -15222,8 +15943,6 @@ end
 		pcall(function()
 			local winStroke = main:FindFirstChildOfClass("UIStroke")
 			if winStroke then
-				winStroke.Transparency = PRISM.strokeAlpha
-				winStroke.Thickness    = PRISM.strokeWidth
 				neonGrad = Instance.new("UIGradient", winStroke)
 				neonGrad.Color = neonSeq()
 			end
@@ -15240,9 +15959,10 @@ end
 	end
 
 	-- 3) LÍNEA DE ACENTO BAJO LA CABECERA (se atenúa en los bordes)
+	local line
 	if PRISM.headerLine then
 		pcall(function()
-			local line = Instance.new("Frame", header)
+			line = Instance.new("Frame", header)
 			line.Size = UDim2.new(1, 0, 0, 1)
 			line.Position = UDim2.new(0, 0, 1, -1)
 			line.BorderSizePixel = 0
@@ -15287,7 +16007,7 @@ end
 	local CLOSE_INFO = TweenInfo.new(0.22, Enum.EasingStyle.Quad, Enum.EasingDirection.In)
 
 	local function playOpen()
-		if mainScale then
+		if mainScale and isGlow then
 			mainScale.Scale = 0.9
 			motionTween(mainScale, OPEN_INFO, { Scale = 1 })
 		end
@@ -15317,7 +16037,7 @@ end
 		btn:SetAttribute("PrismRipple", true)
 		btn.ClipsDescendants = true
 		track(btn.MouseButton1Down:Connect(function()
-			if not ANIM.enabled then return end
+			if not isGlow or not ANIM.enabled then return end
 			local circle = Instance.new("Frame")
 			circle.AnchorPoint = Vector2.new(0.5, 0.5)
 			circle.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
@@ -15336,12 +16056,9 @@ end
 			task.delay(0.5, function() if circle then circle:Destroy() end end)
 		end))
 	end
-	if PRISM.ripple then
-		for _, d in ipairs(main:GetDescendants()) do
-			if d:IsA("TextButton") then pcall(attachRipple, d) end
-		end
+	if PRISM.ripple then                                  -- los que ya existen: aplicarBrillo()
 		track(main.DescendantAdded:Connect(function(d)
-			if d:IsA("TextButton") then task.defer(function() pcall(attachRipple, d) end) end
+			if isGlow and d:IsA("TextButton") then task.defer(function() pcall(attachRipple, d) end) end
 		end))
 	end
 
@@ -15350,44 +16067,47 @@ end
 	local shim = 0
 	local strokeGrads = {}
 	track(RunService.Heartbeat:Connect(function(dt)
-		if not gui.Enabled or not ANIM.enabled then return end
+		if not isGlow or not gui.Enabled or not ANIM.enabled then return end
 		if neonGrad then neonGrad.Rotation = (neonGrad.Rotation + dt * PRISM.spinSpeed) % 360 end
 		if titleGrad then
 			shim = (shim + dt * 0.25) % 2
 			titleGrad.Offset = Vector2.new(shim - 1, 0)
 		end
-		if isGlow then
-			for i = #strokeGrads, 1, -1 do
-				local g = strokeGrads[i]
-				if g.Parent then
-					g.Rotation = (g.Rotation + dt * 20) % 360
-				else
-					table.remove(strokeGrads, i)
-				end
+		for i = #strokeGrads, 1, -1 do
+			local g = strokeGrads[i]
+			if g.Parent then
+				g.Rotation = (g.Rotation + dt * 20) % 360
+			else
+				table.remove(strokeGrads, i)
 			end
 		end
 	end))
 
-	-- 8) Mantener neón/shimmer sincronizados con el TEMA EN VIVO.
-	onRepaint(function()
-		if neonGrad  then pcall(function() neonGrad.Color  = neonSeq()  end) end
-		if titleGrad then pcall(function() titleGrad.Color = titleSeq() end) end
-	end)
-
-	-- 9) Poblar cache de strokeGrads (evita GetDescendants cada frame)
-	if isGlow then
-		for _, desc in ipairs(main:GetDescendants()) do
-			if desc:IsA("UIGradient") and desc.Parent and desc.Parent:IsA("UIStroke") then
-				table.insert(strokeGrads, desc)
+	-- 8) Encender o apagar todo lo anterior según el TEMA EN VIVO.
+	local antes = false
+	local function aplicarBrillo()
+		isGlow = C._glow
+		if neonGrad  then neonGrad.Enabled  = isGlow; neonGrad.Color  = neonSeq()  end
+		if titleGrad then titleGrad.Enabled = isGlow; titleGrad.Color = titleSeq() end
+		if line then line.Visible = isGlow end
+		if isGlow == antes then return end
+		antes = isGlow
+		table.clear(strokeGrads)
+		if not isGlow then return end
+		-- Bordes que giran y botones con onda: una sola pasada, no en cada fotograma.
+		-- Las tarjetas de perfil se recrean en cada análisis y no giran.
+		for _, d in ipairs(main:GetDescendants()) do
+			if d:IsA("TextButton") then
+				if PRISM.ripple then pcall(attachRipple, d) end
+			elseif d:IsA("UIGradient") and d.Parent:IsA("UIStroke")
+				and not (d:IsDescendantOf(profilePage) or d:IsDescendantOf(statsPage)
+					or d:IsDescendantOf(itemsPage) or d:IsDescendantOf(analysisPage)) then
+				table.insert(strokeGrads, d)
 			end
 		end
 	end
-	if _G._nxPendingGrads then
-		for _, g in ipairs(_G._nxPendingGrads) do
-			table.insert(strokeGrads, g)
-		end
-		_G._nxPendingGrads = nil
-	end
+	aplicarBrillo()
+	onRepaint(aplicarBrillo)
 end)()
 
 -- ╔══════════════════════════════════════════════════════════════════════╗
@@ -15467,15 +16187,22 @@ end)()
 		hud.AutomaticSize = Enum.AutomaticSize.X
 		hud.BackgroundColor3 = C.bg                          -- fondo SINCRONIZADO con el tema (cambia al cambiar la UI)
 		themed(hud, "BackgroundColor3", "bg")
-		hud.BackgroundTransparency = (_G.NXTheme and _G.NXTheme.isGlow and _G.NXTheme.isGlow()) and 0.3 or 0.1
 		hud.BorderSizePixel = 0
 		_G.NXEntrada.esconder(3, -12, hud)
 		hud.Parent = gui
-		local hc = Instance.new("UICorner", hud); hc.CornerRadius = UDim.new(0, 10)
+		local hc = Instance.new("UICorner", hud); hc.CornerRadius = UDim.new(0, 12)
 		local hs = Instance.new("UIStroke", hud)
-		hs.Thickness = 1.6
-		hs.Transparency = 0.1
 		hs.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+		-- Mismo borde que la ventana. Sin Color el trazo era negro y tapaba el degradado.
+		local function pintarMarco()
+			local glow = _G.NXTheme and _G.NXTheme.isGlow and _G.NXTheme.isGlow()
+			hud.BackgroundTransparency = glow and 0.3 or 0.1
+			hs.Color        = glow and C.accent or C.border
+			hs.Transparency = glow and 0.15 or 0.5
+			hs.Thickness    = glow and 1.8 or 1
+		end
+		pintarMarco()
+		onRepaint(pintarMarco)
 		local hudGlowGrad = Instance.new("UIGradient", hs)
 		hudGlowGrad.Color = ColorSequence.new({
 			ColorSequenceKeypoint.new(0.00, Color3.fromRGB(180, 180, 190)),
@@ -15500,9 +16227,20 @@ end)()
 		hp.PaddingLeft = UDim.new(0, 12); hp.PaddingRight = UDim.new(0, 12)
 		hp.PaddingTop = UDim.new(0, 5); hp.PaddingBottom = UDim.new(0, 5)
 
+		-- Ancho de la cifra más larga posible + su unidad (14 px y 11 px, como en poner()).
+		local function medir(cifra, unidad)
+			local TS = game:GetService("TextService")
+			local lim = Vector2.new(1000, 100)
+			local ok, w = pcall(function()
+				return TS:GetTextSize(cifra, 14, Enum.Font.GothamBold, lim).X
+					+ TS:GetTextSize(unidad, 11, Enum.Font.GothamBold, lim).X
+			end)
+			return math.ceil(ok and w or (#cifra * 10 + #unidad * 8)) + 4
+		end
+		local maxJug = tostring(math.max(Players.MaxPlayers or 0, 10))
 		local order = 0
 		-- celda = icono (emoji O dibujo vectorial vía drawFn) + valor
-		local function cell(emoji, text, valueColor, drawFn)
+		local function cell(emoji, text, valueColor, drawFn, minW)
 			order += 1
 			local holder = Instance.new("Frame", hud)
 			holder.BackgroundTransparency = 1
@@ -15544,12 +16282,25 @@ end)()
 			v.TextXAlignment = Enum.TextXAlignment.Left
 			v.TextColor3 = valueColor or C.text
 			v.LayoutOrder = 2
+			v.RichText = true
+			if minW then                                 -- ancho FIJO: la barra nunca cambia de tamaño
+				v.AutomaticSize = Enum.AutomaticSize.None
+				v.Size = UDim2.fromOffset(minW, 28)
+			end
 			return v
+		end
+		-- Cifra destacada + unidad atenuada. nivel: nil (normal), "warn" o "bad".
+		local lecturas = {}
+		local function poner(lbl, valor, unidad, nivel)
+			if not lbl then return end
+			lecturas[lbl] = { valor, unidad, nivel }
+			lbl.TextColor3 = C[nivel or "text"]
+			lbl.Text = ('%s<font size="11" color="#%s">%s</font>'):format(valor, C.subtext:ToHex(), unidad)
 		end
 		local function divider()
 			order += 1
 			local d = Instance.new("Frame", hud)
-			d.Size = UDim2.fromOffset(1, 20)
+			d.Size = UDim2.fromOffset(1, 16)
 			d.BackgroundColor3 = C.border
 			themed(d, "BackgroundColor3", "border")
 			d.BackgroundTransparency = 0.35
@@ -15612,7 +16363,7 @@ end)()
 				if not _G.NXEsperaIcono("username", img) then return end
 				if img and img.Parent then img.Image = _G.NXIcons.username end
 			end)
-		end)
+		end, medir(("0"):rep(#maxJug), "/" .. maxJug))
 		divider()
 		pingLabel    = cell(nil, "— ms", C.text, function(parent)
 			local img = Instance.new("ImageLabel", parent)
@@ -15631,30 +16382,44 @@ end)()
 				if not _G.NXEsperaIcono("wifi", img) then return end
 				if img and img.Parent then img.Image = _G.NXIcons.wifi end
 			end)
-		end)
+		end, medir("000", " ms"))
 		divider()
-		fpsLabel     = cell(nil, "— FPS", C.text)
+		fpsLabel     = cell(nil, "— FPS", C.text, nil, medir("000", " FPS"))
+		poner(playersLabel, "—", "/—"); poner(pingLabel, "—", " ms"); poner(fpsLabel, "—", " FPS")
 		onRepaint(function()
-			if playersLabel and playersLabel.Parent then playersLabel.TextColor3 = C.text end
-			if pingLabel and pingLabel.Parent then pingLabel.TextColor3 = C.text end
-			if fpsLabel and fpsLabel.Parent then fpsLabel.TextColor3 = C.text end
+			for lbl, l in pairs(lecturas) do
+				if lbl.Parent then poner(lbl, l[1], l[2], l[3]) end
+			end
 		end)
 
 		-- helper: botón de icono redondo (oscuro), con imagen (rbxassetid), dibujo
 		-- vectorial (drawFn) o emoji. Prioridad: imagen > dibujo > emoji.
+		local acciones                                       -- los botones van juntos, aparte de las cifras
 		local function iconButton(emoji, imageId, onClick, bgColor, drawFn)
 			order += 1
-			local b = Instance.new("TextButton", hud)
-			b.Size = UDim2.fromOffset(36, 36)
+			if not acciones then
+				acciones = Instance.new("Frame", hud)
+				acciones.BackgroundTransparency = 1
+				acciones.AutomaticSize = Enum.AutomaticSize.X
+				acciones.Size = UDim2.fromOffset(0, 30)
+				acciones.LayoutOrder = order
+				local al = Instance.new("UIListLayout", acciones)
+				al.FillDirection = Enum.FillDirection.Horizontal
+				al.VerticalAlignment = Enum.VerticalAlignment.Center
+				al.Padding = UDim.new(0, 4)
+				al.SortOrder = Enum.SortOrder.LayoutOrder
+			end
+			local b = Instance.new("TextButton", acciones)
+			b.Size = UDim2.fromOffset(30, 30)
 			b.AutoButtonColor = false
 			b.Text = ""
 			b.LayoutOrder = order
-			b.BackgroundTransparency = 1                     -- sin fondo: solo el icono
+			b.BackgroundTransparency = 1                     -- en reposo solo el icono; el fondo sale al pasar el cursor
 			if bgColor then
 				b.BackgroundColor3 = bgColor            -- color fijo (p.ej. blurple de Discord)
 			else
-				b.BackgroundColor3 = C.surface
-				themed(b, "BackgroundColor3", "surface") -- se adapta al tema
+				b.BackgroundColor3 = C.surfaceHover
+				themed(b, "BackgroundColor3", "surfaceHover") -- se adapta al tema
 			end
 			local cc = Instance.new("UICorner", b); cc.CornerRadius = UDim.new(0, 8)
 			local content
@@ -15663,7 +16428,7 @@ end)()
 				content.BackgroundTransparency = 1
 				content.AnchorPoint = Vector2.new(0.5, 0.5)
 				content.Position = UDim2.fromScale(0.5, 0.5)
-				content.Size = UDim2.fromScale(0.62, 0.62)
+				content.Size = UDim2.fromScale(0.72, 0.72)
 				content.ScaleType = Enum.ScaleType.Fit
 				content.Image = imageId
 			elseif drawFn then
@@ -15671,7 +16436,7 @@ end)()
 				content.BackgroundTransparency = 1
 				content.AnchorPoint = Vector2.new(0.5, 0.5)
 				content.Position = UDim2.fromScale(0.5, 0.5)
-				content.Size = UDim2.fromScale(0.62, 0.62)
+				content.Size = UDim2.fromScale(0.72, 0.72)
 				pcall(drawFn, content)
 			else
 				content = Instance.new("TextLabel", b)
@@ -15682,6 +16447,9 @@ end)()
 				content.TextSize = 14
 			end
 			track(b.MouseButton1Click:Connect(onClick))
+			local hi = TweenInfo.new(0.16, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
+			track(b.MouseEnter:Connect(function() motionTween(b, hi, { BackgroundTransparency = 0.35 }) end))
+			track(b.MouseLeave:Connect(function() motionTween(b, hi, { BackgroundTransparency = 1 }) end))
 			return b, content
 		end
 
@@ -15724,7 +16492,7 @@ end)()
 					img.BackgroundTransparency = 1
 					img.AnchorPoint = Vector2.new(0.5, 0.5)
 					img.Position = UDim2.fromScale(0.5, 0.5)
-					img.Size = UDim2.fromScale(0.62, 0.62)
+					img.Size = UDim2.fromScale(0.72, 0.72)
 					img.ScaleType = Enum.ScaleType.Fit
 					img.ResampleMode = Enum.ResamplerMode.Default
 					img.Image = _G.NXIcons.discord
@@ -15751,16 +16519,12 @@ end)()
 			if tagBtnContent and tagBtnContent:IsA("ImageLabel") then
 				tagBtnContent.ImageTransparency = myTagOn and 0 or 0.5
 			end
-			if tagBtn then
-				tagBtn.BackgroundTransparency = 1
-			end
 			if tagPanelLabel then tagPanelLabel.Text = myTagOn and "Hide Tag" or "Show Tag" end
 		end)
 		if not myTagOn then
 			if tagBtnContent and tagBtnContent:IsA("ImageLabel") then
 				tagBtnContent.ImageTransparency = 0.5
 			end
-			tagBtn.BackgroundTransparency = 1
 		end
 		task.spawn(function()
 			local tries = 0
@@ -15774,11 +16538,12 @@ end)()
 				if existing then
 					existing.Image = _G.NXIcons.tag_icon
 				else
+					if tagBtnContent then tagBtnContent:Destroy() end   -- el "?" provisional
 					local img = Instance.new("ImageLabel", tagBtn)
 					img.BackgroundTransparency = 1
 					img.AnchorPoint = Vector2.new(0.5, 0.5)
 					img.Position = UDim2.fromScale(0.5, 0.5)
-					img.Size = UDim2.fromScale(0.62, 0.62)
+					img.Size = UDim2.fromScale(0.72, 0.72)
 					img.ScaleType = Enum.ScaleType.Fit
 					img.Image = _G.NXIcons.tag_icon
 					img.ZIndex = tagBtn.ZIndex + 1
@@ -15824,18 +16589,19 @@ end)()
 		tagPanelLabel.ZIndex = 51
 		tagPanelLabel.Text = myTagOn and "Hide Tag" or "Show Tag"
 		local TIP_GAP, TIP_SLIDE = 7, 4
-		local tipToken = 0
-		local function tipTo(show)
+		local tipToken, tipBtn = 0, nil
+		local function tipTo(show, btn, texto)
+			if show then tipBtn = btn elseif tipBtn ~= btn then return end   -- ya se pasó a otro botón
 			tipToken += 1
 			local my = tipToken
 			-- AbsolutePosition excluye el inset de la topbar de Roblox; con
 			-- IgnoreGuiInset hay que restar el origen del propio ScreenGui.
 			local o  = gui.AbsolutePosition
-			local cx = tagBtn.AbsolutePosition.X + tagBtn.AbsoluteSize.X / 2 - o.X
+			local cx = btn.AbsolutePosition.X + btn.AbsoluteSize.X / 2 - o.X
 			local y  = hud.AbsolutePosition.Y + hud.AbsoluteSize.Y + TIP_GAP - o.Y
 			local ti = TweenInfo.new(0.16, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
 			if show then
-				tagPanelLabel.Text = myTagOn and "Hide Tag" or "Show Tag"
+				tagPanelLabel.Text = texto
 				tagPanel.Position = UDim2.fromOffset(cx, y - TIP_SLIDE)
 				tagPanel.Visible = true
 				TweenService:Create(tagPanel, ti, { Position = UDim2.fromOffset(cx, y), BackgroundTransparency = 0.05 }):Play()
@@ -15850,15 +16616,10 @@ end)()
 				end)
 			end
 		end
-		track(tagBtn.MouseEnter:Connect(function() tipTo(true) end))
-		track(tagBtn.MouseLeave:Connect(function() tipTo(false) end))
-
-		-- Destapa el límite de FPS del cliente (si el executor lo permite) para que el
-		-- contador muestre los FPS REALES, sin tope de 240. Falla en silencio.
-		pcall(function()
-			local cap = rawget(getfenv(), "setfpscap") or setfpscap
-			if type(cap) == "function" then cap(1000) end   -- 1000 = sin tope práctico (puedes subirlo)
-		end)
+		track(tagBtn.MouseEnter:Connect(function() tipTo(true, tagBtn, myTagOn and "Hide Tag" or "Show Tag") end))
+		track(tagBtn.MouseLeave:Connect(function() tipTo(false, tagBtn) end))
+		track(discBtn.MouseEnter:Connect(function() tipTo(true, discBtn, "Discord") end))
+		track(discBtn.MouseLeave:Connect(function() tipTo(false, discBtn) end))
 
 		-- FPS (promediado) en vivo
 		local frames, acc = 0, 0
@@ -15867,7 +16628,7 @@ end)()
 			if acc >= 0.5 then
 				if fpsLabel then
 					local fps = math.floor(frames / acc + 0.5)
-					fpsLabel.Text = fps .. " FPS"
+					poner(fpsLabel, math.min(fps, 999), " FPS", (fps < 20 and "bad") or (fps < 30 and "warn") or nil)
 				end
 				frames, acc = 0, 0
 			end
@@ -15876,11 +16637,12 @@ end)()
 		task.spawn(function()
 			while hud.Parent do
 				local ok, ms = pcall(function() return math.floor((player:GetNetworkPing() or 0) * 1000 + 0.5) end)
-				if pingLabel then pingLabel.Text = (ok and ms or 0) .. " ms" end
+				ms = ok and ms or 0
+				poner(pingLabel, math.min(ms, 999), " ms", (ms >= 300 and "bad") or (ms >= 150 and "warn") or nil)
 				if playersLabel then
 					local mx = Players.MaxPlayers
 					local cnt = #Players:GetPlayers()
-					playersLabel.Text = (mx and mx > 0) and (cnt .. "/" .. mx) or tostring(cnt)
+					poner(playersLabel, cnt, (mx and mx > 0) and ("/" .. mx) or "")
 				end
 				task.wait(1)
 			end
@@ -15888,9 +16650,9 @@ end)()
 	end)
 
 	-- ── 4) TP AL TOCAR EL TAG (robusto, por proyección a pantalla) ───────
-	-- Proyecta la cabeza de cada jugador-CON-tag a la pantalla y, al hacer
-	-- click, TP al más cercano al cursor. No hace falta acertar la pill
-	-- flotante: basta tocar cerca del jugador. Cooldown anti-spam.
+	-- Respaldo por si la pill no recibe el clic: calcula dónde se dibuja cada tag
+	-- y hace TP solo si el clic cae ENCIMA de él (margen de 8 px). Antes bastaba
+	-- con pulsar a 60 px y saltaba sin querer. Cooldown anti-spam.
 	local lastTp = 0
 	local function rootOf(ch)
 		return ch and (ch:FindFirstChild("HumanoidRootPart")
@@ -15898,6 +16660,9 @@ end)()
 	end
 	track(UIS.InputBegan:Connect(function(input, gpe)
 		if gpe then return end
+		-- Mismo interruptor que los head tags: NXHeadTags.SetTeleportEnabled(true/false).
+		local tags = _G.NXHeadTags
+		if not (tags and tags.IsTeleportEnabled and tags.IsTeleportEnabled()) then return end
 		if input.UserInputType ~= Enum.UserInputType.MouseButton1
 			and input.UserInputType ~= Enum.UserInputType.Touch then return end
 		local now = os.clock()
@@ -15913,15 +16678,22 @@ end)()
 				local head = plr.Character:FindFirstChild("Head")
 				local hasTag = folder and folder:FindFirstChild("NXHeadTag_" .. plr.UserId)
 				if head and hasTag then
-					local sp, on = cam:WorldToViewportPoint(head.Position + Vector3.new(0, 2.6, 0))
-					if on then
-						local d = (Vector2.new(sp.X, sp.Y) - mouse).Magnitude
-						if not bestD or d < bestD then bestD = d; best = plr end
+					-- El tag va desplazado en el eje vertical de la CÁMARA (StudsOffset).
+					local circulo = hasTag:FindFirstChild("Circle", true)
+					local pill = hasTag:FindFirstChild("RolePill", true)
+					local visto = (circulo and circulo.Visible) and circulo or pill
+					local sp, on = cam:WorldToViewportPoint(head.Position + cam.CFrame.UpVector * hasTag.StudsOffset.Y)
+					if on and visto and hasTag.Enabled then
+						local dx, dy = math.abs(sp.X - mouse.X), math.abs(sp.Y - mouse.Y)
+						local tam = visto.AbsoluteSize
+						if dx <= tam.X / 2 + 8 and dy <= tam.Y / 2 + 8 and (not bestD or sp.Z < bestD) then
+							bestD = sp.Z; best = plr          -- si se solapan, el más cercano a la cámara
+						end
 					end
 				end
 			end
 		end
-		if best and bestD and bestD <= 60 then
+		if best then
 			local myR, tR = rootOf(player.Character), rootOf(best.Character)
 			if myR and tR then
 				myR.CFrame = tR.CFrame
@@ -16309,9 +17081,10 @@ end)()
 	local DS         = _G.NXDS
 	local LISTA      = Enum.CoreGuiType.PlayerList
 	local MAX_STATS  = 4                                  -- mismo tope que la nativa
-	local FILA, EQUIPO, CABECERA, GAP = 34, 24, 30, 2
-	local MENU_W, MENU_CAB, OPCION = 190, 46, 30           -- menú de usuario
-	local ANALYZE_W  = 64
+	local FILA, EQUIPO, CABECERA, GAP = 40, 26, 34, 2
+	local MENU_W, MENU_CAB, OPCION = 204, 48, 32           -- menú de usuario
+	local ANALYZE_W  = 68
+	local NOMBRE_W   = 214                                -- hueco del avatar y el nombre
 
 	-- ── 1) DATOS: lectura, orden y formato ───────────────────────────────
 	local TIPOS = { IntValue = true, NumberValue = true, StringValue = true, BoolValue = true,
@@ -16348,13 +17121,18 @@ end)()
 		return a.id < b.id
 	end
 
+	local ordenPor, ascendente = nil, false               -- columna elegida al pulsar la cabecera
+
 	-- Números primero (mayor a menor), luego textos, luego sin dato; empate por nombre.
 	local function ordenJugadores(a, b)
 		local na, nb = numero(a.main), numero(b.main)
 		local ca = na and 1 or (a.main ~= nil and 2 or 3)
 		local cb = nb and 1 or (b.main ~= nil and 2 or 3)
 		if ca ~= cb then return ca < cb end
-		if ca == 1 and na ~= nb then return na > nb end
+		if ca == 1 and na ~= nb then
+			if ascendente then return na < nb end
+			return na > nb
+		end
 		if ca == 2 and tostring(a.main) ~= tostring(b.main) then return tostring(a.main) > tostring(b.main) end
 		return a.name:upper() < b.name:upper()
 	end
@@ -16446,6 +17224,12 @@ end)()
 
 	local titulo = texto(panel, 13, Enum.Font.GothamBold, "text")
 	titulo.Position = UDim2.fromOffset(12, 0)
+	local linea = Instance.new("Frame", panel)            -- separa la cabecera de las filas
+	linea.BorderSizePixel = 0
+	linea.BackgroundTransparency = 0.5
+	linea.Size = UDim2.new(1, -20, 0, 1)
+	linea.Position = UDim2.fromOffset(10, CABECERA - 2)
+	themed(linea, "BackgroundColor3", "border")
 
 	local lista = Instance.new("ScrollingFrame")
 	lista.Name = "Lista"
@@ -16453,7 +17237,7 @@ end)()
 	lista.BorderSizePixel = 0
 	lista.Position = UDim2.fromOffset(0, CABECERA)
 	lista.Size = UDim2.new(1, 0, 1, -CABECERA - 6)
-	lista.ScrollBarThickness = 3
+	lista.ScrollBarThickness = 4
 	lista.ScrollingDirection = Enum.ScrollingDirection.Y
 	themed(lista, "ScrollBarImageColor3", "accent")
 	lista.Parent = panel
@@ -16462,7 +17246,7 @@ end)()
 	orden.Padding = UDim.new(0, GAP)
 
 	-- Columnas de stats: mismas posiciones en cabecera, equipos y filas.
-	local ancho, statW, nStats = 0, 62, 0
+	local ancho, statW, nStats = 0, 66, 0
 	local function columnas(parent, cols, alto, role)
 		for i = 1, MAX_STATS do
 			local l = cols[i]
@@ -16527,7 +17311,20 @@ end)()
 		acciones[i] = b
 	end
 	local menuFilaY, menuTween = 0, nil                   -- Y de la fila dentro de la lista
+	-- Fondo suave en tu fila; más marcado en la fila con el menú abierto.
+	local resaltado
+	local function resaltar(plr)
+		local rec = plr and filas[plr]
+		if not rec then return end
+		rec.fondo.Visible = plr == player or plr == menuDe
+		rec.fondo.BackgroundTransparency = plr == menuDe and 0.82 or 0.92
+	end
 	local function colocarMenu(entrada)
+		if resaltado ~= menuDe then
+			local antes = resaltado
+			resaltado = menuDe
+			resaltar(antes); resaltar(menuDe)
+		end
 		if menuTween then menuTween:Cancel(); menuTween = nil end
 		if not menuDe then
 			_G.NXEntrada.salir(board, 0, { menu }, function() menu.Visible = false end)
@@ -16567,32 +17364,66 @@ end)()
 			aviso("Roblox no permitió abrir esa opción.")
 		end
 	end)
+	-- El menú se cierra al elegir: al reabrirlo se vuelve a leer el estado real.
 	acciones[2].Activated:Connect(function()
-		if menuDe then nativo(esAmigo and "PromptUnfriend" or "PromptSendFriendRequest", menuDe) end
+		local plr, rec = menuDe, menuDe and filas[menuDe]
+		if not rec then return end
+		if not esAmigo and rec.estado == "FriendRequestSent" then
+			aviso("Ya le enviaste una solicitud a @" .. plr.Name .. ".")
+			return
+		end
+		menuDe = nil
+		colocarMenu()
+		nativo(esAmigo and "PromptUnfriend" or "PromptSendFriendRequest", plr)
 	end)
 	acciones[3].Activated:Connect(function()
-		if menuDe then nativo(bloqueado and "PromptUnblockPlayer" or "PromptBlockPlayer", menuDe) end
+		local plr = menuDe
+		if not plr then return end
+		menuDe = nil
+		colocarMenu()
+		nativo(bloqueado and "PromptUnblockPlayer" or "PromptBlockPlayer", plr)
 	end)
-	-- Denunciar: misma llamada interna que usa la lista nativa. Abre el formulario
-	-- de Roblox con el jugador ya elegido; enviar la denuncia es cosa del usuario.
-	-- Si el executor no permite cargar ese módulo, abre el menú Esc y lo explica.
+	-- Denunciar: abre el menú Esc, que siempre empieza en "Personas". Ahí cada jugador
+	-- tiene su bandera de denuncia; pulsarla y enviarla es cosa del usuario.
+	-- Si el menú Esc no se puede abrir: la ventana de reporte del Analyzer.
+	local function esperar(seg, cond)
+		local t0 = os.clock()
+		repeat
+			local ok, v = pcall(cond)
+			if ok and v then return v end
+			task.wait()                                   -- cada fotograma: sin esperas visibles
+		until os.clock() - t0 >= seg
+		return nil
+	end
+	local function menuAbierto() return GuiService.MenuIsOpen end
 	local function denunciar(plr)
+		local datos = { UserId = plr.UserId, Username = plr.Name, DisplayName = plr.DisplayName }
 		_G.NXCapa.ceder()
-		local ok = pcall(function()
-			local rg = game:GetService("CoreGui"):FindFirstChild("RobloxGui")
-			require(rg.Modules.Settings.Pages.ReportAbuseMenuContainerPage):ReportPlayer(plr, "PlayerDropDown")
-		end)
-		if ok then task.wait(0.6) end
-		if GuiService.MenuIsOpen then
-			if ok then return end
-		else
-			pcall(function()
+		for _, tecla in ipairs({
+			function()
 				local vim = game:GetService("VirtualInputManager")
 				vim:SendKeyEvent(true, Enum.KeyCode.Escape, false, game)
 				vim:SendKeyEvent(false, Enum.KeyCode.Escape, false, game)
-			end)
+			end,
+			function() keypress(0x1B); task.wait(0.05); keyrelease(0x1B) end,
+		}) do
+			if menuAbierto() then break end
+			if pcall(tecla) then esperar(0.8, menuAbierto) end
 		end
-		aviso("En el menú Esc, abre Denunciar y elige a @" .. plr.Name .. ".")
+		if menuAbierto() then
+			-- Aviso de Roblox: se ve por encima del menú Esc.
+			pcall(function()
+				StarterGui:SetCore("SendNotification", {
+					Title = "Denunciar a @" .. datos.Username,
+					Text = "Pulsa la bandera junto a su nombre.",
+					Duration = 8,
+				})
+			end)
+			return
+		end
+		_G.NXCapa.volver()
+		if parado then return end
+		_G.NXPlus.reportar(datos)
 	end
 	acciones[4].Activated:Connect(function()
 		local plr = menuDe
@@ -16604,6 +17435,12 @@ end)()
 
 	local function leerAmistad(plr, rec)
 		local ok, amigo = pcall(function() return player:IsFriendsWith(plr.UserId) end)
+		-- IsFriendsWith guarda su respuesta toda la sesión: mandan el estado en vivo
+		-- (si el executor lo permite) y los avisos de amistad de Roblox (rec.fijo).
+		if rec.fijo ~= nil then ok, amigo = true, rec.fijo end
+		local okE, estado = pcall(function() return player:GetFriendStatus(plr).Name end)
+		rec.estado = okE and estado ~= "Unknown" and estado or nil
+		if rec.estado then ok, amigo = true, rec.estado == "Friend" end
 		if not ok then return end
 		rec.amigo = amigo
 		if not parado and filas[plr] == rec then rec.aro.Enabled = amigo end
@@ -16614,10 +17451,20 @@ end)()
 			local ok, ids = pcall(function() return StarterGui:GetCore("GetBlockedUserIds") end)
 			esAmigo = rec.amigo
 			bloqueado = ok and type(ids) == "table" and table.find(ids, plr.UserId) ~= nil
-			acciones[2].Text = esAmigo and "Eliminar amigo" or "Añadir amigo"
+			acciones[2].Text = (esAmigo and "Eliminar amigo")
+				or (rec.estado == "FriendRequestSent" and "Solicitud enviada")
+				or (rec.estado == "FriendRequestReceived" and "Aceptar solicitud")
+				or "Añadir amigo"
 			acciones[3].Text = bloqueado and "Desbloquear" or "Bloquear"
 		end
 		for i = 2, #acciones do acciones[i].Visible = listo end
+	end
+	local function amistadCambio(plr, amigo)              -- aviso de Roblox: se hicieron o dejaron de ser amigos
+		local rec = plr and filas[plr]
+		if parado or not rec then return end
+		rec.fijo, rec.amigo, rec.estado = amigo, amigo, nil
+		rec.aro.Enabled = amigo
+		if menuDe == plr then pintarOpciones(plr, rec) end
 	end
 	local function abrirMenu(plr)
 		menuDe = menuDe ~= plr and plr or nil
@@ -16675,16 +17522,25 @@ end)()
 		DS.interact(f, "text", "ghost")
 		rec.fila = f
 
+		rec.fondo = Instance.new("Frame", f)
+		rec.fondo.BorderSizePixel = 0
+		rec.fondo.ZIndex = 0
+		rec.fondo.Size = UDim2.new(1, -12, 1, 0)
+		rec.fondo.Position = UDim2.fromOffset(6, 0)
+		themed(rec.fondo, "BackgroundColor3", "accent")
+		Instance.new("UICorner", rec.fondo).CornerRadius = UDim.new(0, 8)
+		resaltar(plr)
+
 		rec.franja = Instance.new("Frame", f)              -- color del equipo
 		rec.franja.BorderSizePixel = 0
 		rec.franja.Size = UDim2.fromOffset(3, FILA - 10)
 		rec.franja.Position = UDim2.fromOffset(3, 5)
 
 		local av = Instance.new("ImageLabel", f)
-		av.Size = UDim2.fromOffset(26, 26)
-		av.Position = UDim2.fromOffset(12, 4)
+		av.Size = UDim2.fromOffset(30, 30)
+		av.Position = UDim2.fromOffset(12, 5)
 		av.BorderSizePixel = 0
-		av.Image = ("rbxthumb://type=AvatarHeadShot&id=%d&w=48&h=48"):format(plr.UserId)
+		av.Image = ("rbxthumb://type=AvatarHeadShot&id=%d&w=60&h=60"):format(plr.UserId)
 		themed(av, "BackgroundColor3", "surface")
 		Instance.new("UICorner", av).CornerRadius = UDim.new(1, 0)
 		rec.aro = Instance.new("UIStroke", av)             -- aro = amigo
@@ -16692,13 +17548,15 @@ end)()
 		rec.aro.Enabled = false
 		themed(rec.aro, "Color", "good")
 
-		rec.nombre = texto(f, 13, Enum.Font.GothamMedium, plr == player and "accent" or "text")
-		rec.nombre.Position = UDim2.fromOffset(46, 0)
+		rec.nombre = texto(f, 14, Enum.Font.GothamMedium, plr == player and "accent" or "text")
+		rec.nombre.Position = UDim2.fromOffset(52, 4)
+		rec.usuario = texto(f, 11, Enum.Font.Gotham, "subtext")
+		rec.usuario.Position = UDim2.fromOffset(52, 21)
 
 		local b = boton(f, "Analyze")
 		b.Name = "Analyze"
-		b.Size = UDim2.fromOffset(ANALYZE_W, 24)
-		b.Position = UDim2.new(1, -(ANALYZE_W + 8), 0, 5)
+		b.Size = UDim2.fromOffset(ANALYZE_W, 26)
+		b.Position = UDim2.new(1, -(ANALYZE_W + 10), 0, (FILA - 26) / 2)
 		b.Activated:Connect(function() analizar(plr) end)
 		f.Activated:Connect(function() abrirMenu(plr) end)
 		f.Parent = lista
@@ -16752,6 +17610,24 @@ end)()
 		avisos.Position = UDim2.new(1, -16, 0, y)
 		avisos.Size = UDim2.new(0, avisos.Size.X.Offset, 1, -(y + 16))
 	end
+	-- Pulsar una stat de la cabecera ordena por ella: mayor → menor → orden normal.
+	local statsVis = {}
+	local function cabeceraOrdenable(i)
+		local l = cabeceraCols[i]
+		if l:GetAttribute("ordenable") then return end
+		l:SetAttribute("ordenable", true)
+		l.Active = true
+		l.InputBegan:Connect(function(input)
+			if input.UserInputType ~= Enum.UserInputType.MouseButton1
+				and input.UserInputType ~= Enum.UserInputType.Touch then return end
+			local s = statsVis[i]
+			if not s then return end
+			if ordenPor ~= s then ordenPor, ascendente = s, false
+			elseif not ascendente then ascendente = true
+			else ordenPor, ascendente = nil, false end
+			sincronizar()
+		end)
+	end
 	sincronizar = function()
 		if parado then return end
 		-- stats de todos los jugadores → columnas
@@ -16772,7 +17648,11 @@ end)()
 		end
 		table.sort(stats, ordenStats)
 		nStats = math.min(#stats, MAX_STATS)
-		for _, j in ipairs(jugadores) do j.main = stats[1] and j.vals[stats[1].name] end
+		table.clear(statsVis)
+		for i = 1, nStats do statsVis[i] = stats[i].name end
+		if ordenPor and not table.find(statsVis, ordenPor) then ordenPor, ascendente = nil, false end
+		local principal = ordenPor or statsVis[1]
+		for _, j in ipairs(jugadores) do j.main = principal and j.vals[principal] end
 		table.sort(jugadores, ordenJugadores)
 
 		-- tamaño y sitio: bajo la barra HUD, con su mismo margen derecho
@@ -16780,14 +17660,17 @@ end)()
 		local franja = GuiService:GetGuiInset().Y
 		if franja <= 0 then franja = 58 end
 		local maxW = math.max(240, vp.X * 0.5)
-		statW = 62
-		if 182 + ANALYZE_W + nStats * statW > maxW then statW = 48 end
-		ancho = math.min(maxW, 182 + ANALYZE_W + nStats * statW)
+		statW = 66
+		if NOMBRE_W + ANALYZE_W + nStats * statW > maxW then statW = 50 end
+		ancho = math.min(maxW, NOMBRE_W + ANALYZE_W + nStats * statW)
 
-		titulo.Text = "Jugadores  " .. #jugadores
+		titulo.Text = "Jugadores  " .. #jugadores .. "/" .. Players.MaxPlayers
 		titulo.Size = UDim2.fromOffset(anchoNombre(12), CABECERA)
 		columnas(panel, cabeceraCols, CABECERA, "subtext")
-		for i = 1, nStats do cabeceraCols[i].Text = stats[i].name end
+		for i = 1, nStats do
+			cabeceraCols[i].Text = (statsVis[i] == ordenPor and (ascendente and "↑ " or "↓ ") or "") .. statsVis[i]
+			cabeceraOrdenable(i)
+		end
 
 		-- equipos (solo si el juego los tiene)
 		local equipos, grupos, grupoDe = Teams:GetTeams(), {}, {}
@@ -16837,7 +17720,9 @@ end)()
 				rec.nombre.Text = plr.DisplayName
 					.. (plr.HasVerifiedBadge and " " .. utf8.char(0xE000) or "")
 					.. (plr.MembershipType == Enum.MembershipType.Premium and " " .. utf8.char(0xE001) or "")
-				rec.nombre.Size = UDim2.fromOffset(anchoNombre(46), FILA)
+				rec.nombre.Size = UDim2.fromOffset(anchoNombre(52), 18)
+				rec.usuario.Text = "@" .. plr.Name
+				rec.usuario.Size = UDim2.fromOffset(anchoNombre(52), 14)
 				columnas(rec.fila, rec.cols, FILA, "text")
 				for i = 1, nStats do rec.cols[i].Text = formato(j.vals[stats[i].name]) end
 				if menuDe == plr then
@@ -16853,7 +17738,7 @@ end)()
 		end
 
 		lista.CanvasSize = UDim2.fromOffset(0, alto)
-		panel.Size = UDim2.fromOffset(ancho, math.min(CABECERA + 6 + alto, math.max(120, vp.Y * 0.5)))
+		panel.Size = UDim2.fromOffset(ancho, math.min(CABECERA + 6 + alto, math.max(120, vp.Y * 0.55)))
 		panel.Position = UDim2.new(1, -16, 0, math.max(franja, 40) + 6)
 		colocarMenu()
 		ubicarAvisos()
@@ -16892,6 +17777,11 @@ end)()
 		end
 		aplicar()
 	end)
+	for nombre, amigo in pairs({ PlayerFriendedEvent = true, PlayerUnfriendedEvent = false }) do
+		pcall(function()
+			oir(StarterGui:GetCore(nombre).Event, function(plr) amistadCambio(plr, amigo) end)
+		end)
+	end
 	oir(gui:GetPropertyChangedSignal("Enabled"), aplicar)
 	oir(gui:GetPropertyChangedSignal("DisplayOrder"), function() board.DisplayOrder = gui.DisplayOrder - 2 end)
 	oir(board:GetPropertyChangedSignal("AbsoluteSize"), marcar)
