@@ -104,7 +104,7 @@ local hasFS = (type(writefile) == "function")
 -- DEFAULT de primera vez: tema "tor" (morado) + intro retirada.
 -- (Nota: en cliente/executor NO existe DataStore — eso es solo servidor;
 --  la persistencia correcta es por archivo, que es lo que hacemos aquí.)
-local store = { theme = "arctic", headTags = true, animations = true, ownTag = true, introEnabled = true, introSeen = false, advanced = false, opsec = true }
+local store = { theme = "arctic", headTags = true, animations = true, ownTag = true, introEnabled = true, introSeen = false, advanced = false, opsec = true, opsecStrict = true, github = true }
 
 -- Guardado ROBUSTO: escribe el archivo principal + una COPIA DE RESPALDO
 -- (.bak.json). Si el principal se corrompe, loadStore() recupera del backup.
@@ -947,6 +947,7 @@ end
 
 -- ====================== HTTP ROBUSTO ======================
 local httpRequest = (syn and syn.request) or http_request or request or (http and http.request)
+local pedirWorker   -- única vía hacia el worker (se define abajo; nunca en _G)
 
 do
 	local PROXY_URL = "https://twilight-band-6d71.nx-relay.workers.dev"
@@ -986,13 +987,17 @@ do
 	-- Única vía hacia el worker: la clave se queda en esta función, nunca en _G.
 	-- Devuelve lo mismo que un pcall: ok, respuesta.
 	_G._NX_PROXY_KEY = nil   -- la dejaban ahí las versiones anteriores
-	_G._NX_pedirWorker = function(cuerpo)
-		return _G._NXHttp.limite(12, httpRequest, {
-			Url = PROXY_URL,
-			Method = "POST",
-			Headers = { ["Content-Type"] = "application/json", ["X-NX-Key"] = PROXY_KEY },
-			Body = HttpService:JSONEncode(cuerpo),
-		})
+	-- La petición se arma dentro del cierre: 'limite' es global y no debe ver la clave.
+	_G._NX_pedirWorker = nil   -- la dejaban ahí las versiones anteriores
+	pedirWorker = function(cuerpo)
+		return _G._NXHttp.limite(12, function()
+			return httpRequest({
+				Url = PROXY_URL,
+				Method = "POST",
+				Headers = { ["Content-Type"] = "application/json", ["X-NX-Key"] = PROXY_KEY },
+				Body = HttpService:JSONEncode(cuerpo),
+			})
+		end)
 	end
 
 	local proxyAlive = true
@@ -1015,7 +1020,7 @@ do
 		local vivo, sc = false, nil
 		pcall(function()
 			for intento = 1, 2 do   -- un fallo suelto no apaga el worker
-				local ok, res = _G._NX_pedirWorker({ method = "GET", url = "https://users.roblox.com/v1/users/1" })
+				local ok, res = pedirWorker({ method = "GET", url = "https://users.roblox.com/v1/users/1" })
 				sc = ok and res and tonumber(res.StatusCode) or nil
 				vivo = (sc and res.Body and res.Body ~= "" and sc >= 200 and sc < 500
 					and sc ~= 429 and sc ~= 401 and sc ~= 403) or false
@@ -1125,7 +1130,8 @@ _G._NXHttp.turno = function(url, fn)
 end
 -- [OPSEC] Se llama justo antes de cada consulta directa a Roblox con OPSEC activo.
 -- 'fugas' lo lee analyze() para el estado; el aviso sale como mucho cada 60 s.
-_G._NXHttp.avisarDirecta = function(rolimons)
+-- 'bloqueada' = OPSEC estricto: la consulta NO salió, así que no cuenta como fuga.
+_G._NXHttp.avisarDirecta = function(rolimons, bloqueada)
 	local H = _G._NXHttp
 	if rolimons then   -- no es Roblox: aviso propio, sin contar como fuga
 		if H.avisoRoli then return end   -- una vez por sesión
@@ -1133,7 +1139,7 @@ _G._NXHttp.avisarDirecta = function(rolimons)
 		if _G.NXToast then pcall(_G.NXToast, "shield", "OPSEC: Rolimon's se consulta directo y ve tu IP.") end
 		return
 	end
-	H.fugas = (H.fugas or 0) + 1
+	if not bloqueada then H.fugas = (H.fugas or 0) + 1 end
 	if H.avisoAt and os.clock() - H.avisoAt < 60 then return end
 	H.avisoAt = os.clock()
 	task.spawn(function()
@@ -1141,7 +1147,18 @@ _G._NXHttp.avisarDirecta = function(rolimons)
 		local t0 = os.clock()
 		while (not _G.NXToast or (_G.NXEntrada and _G.NXEntrada.activa)) and os.clock() - t0 < 60 do task.wait(0.5) end
 		if _G._NXHttp ~= H then return end
-		if _G.NXToast then pcall(_G.NXToast, "shield", (_G._NX_PROXY_URL() == "" and "OPSEC: falta NX_key.txt." or "OPSEC: el worker falló.") .. " Consulta directa: Roblox ve tu IP.") end
+		if _G.NXToast then pcall(_G.NXToast, "shield", (_G._NX_PROXY_URL() == "" and "OPSEC: falta NX_key.txt." or "OPSEC: el worker falló.") .. (bloqueada and " Consulta bloqueada (modo estricto)." or " Consulta directa: Roblox ve tu IP.")) end
+	end)
+end
+-- GitHub (etiquetas, avisos e iconos) se consulta siempre directo. Se avisa una sola vez.
+_G._NXHttp.avisarGitHub = function()
+	if store.githubAvisado then return end
+	store.githubAvisado = true
+	task.spawn(function()
+		while not _G.NXToast or (_G.NXEntrada and _G.NXEntrada.activa) do task.wait(0.5) end
+		task.wait(6)   -- no pisa el aviso del worker al arrancar
+		pcall(_G.NXToast, "shield", "GitHub ve tu IP (etiquetas y avisos). Se apaga en Ajustes.")
+		saveStore()
 	end)
 end
 _G._NXHttp.raw = function(url)
@@ -1153,6 +1170,11 @@ _G._NXHttp.raw = function(url)
 	-- Antes cada vía tenía 3 intentos propios y un 429 acababa en 9 peticiones.
 	local quedan = 3
 
+	if domain == "raw.githubusercontent.com" then
+		if store.github == false then return nil, "github_off" end   -- queda la copia en disco
+		if store.opsec ~= false then _G._NXHttp.avisarGitHub() end
+	end
+
 	-- [SEGURIDAD] Proxy externo SOLO como respaldo: se intenta primero la petición
 	-- directa a Roblox. Al proxy solo viaja {method,url}; nunca cookies ni CSRF.
 	local function tryProxy(intentos)
@@ -1162,7 +1184,7 @@ _G._NXHttp.raw = function(url)
 		for attempt = 1, intentos do
 			quedan = quedan - 1
 			pBody, pStatus = nil, nil
-			local ok, res = _G._NX_pedirWorker({ method = "GET", url = url })
+			local ok, res = pedirWorker({ method = "GET", url = url })
 			if not ok and res == "timeout" then quedan = math.min(quedan, 1) end   -- colgado: solo queda probar la otra vía
 			if ok and res then
 				pBody = res.Body
@@ -1196,12 +1218,17 @@ _G._NXHttp.raw = function(url)
 
 	-- [OPSEC] Con el modo OPSEC activo, las consultas a *.roblox.com salen
 	-- PRIMERO por el worker propio: Roblox ve la IP del worker, no la tuya ni
-	-- las cabeceras que añade el executor. Si el worker falla, se cae a directo.
+	-- las cabeceras que añade el executor. Si el worker falla: en modo estricto se
+	-- bloquea la consulta; sin él, se cae a directo.
 	local opsec = (store.opsec ~= false)
 	local isRbx = domain and (domain == "roblox.com" or domain:sub(-11) == ".roblox.com")
 	if opsec and isRbx then
 		local pb, ps = tryProxy(2)
 		if pb and tonumber(ps) ~= 429 then return pb, ps end
+		if store.opsecStrict ~= false then
+			_G._NXHttp.avisarDirecta(false, true)
+			return nil, tonumber(ps) == 429 and 429 or "opsec_estricto"
+		end
 	end
 
 	if domain and _G._NX_authFailed and _G._NX_authFailed[url] then
@@ -1364,7 +1391,7 @@ local function apiPost(url, payload)
 	local function porWorker(intentos)
 		if not (_G._NX_shouldProxy and _G._NX_shouldProxy(url)) then return nil end
 		local d, st = enviar(intentos, function()
-			return _G._NX_pedirWorker({ method = "POST", url = url, headers = { ["Content-Type"] = "application/json" }, body = payload })
+			return pedirWorker({ method = "POST", url = url, headers = { ["Content-Type"] = "application/json" }, body = payload })
 		end)
 		local c = tonumber(st)
 		-- Mismo criterio que en los GET: un fallo del propio worker no es respuesta.
@@ -1377,6 +1404,10 @@ local function apiPost(url, payload)
 	if opsec then
 		local d, st = porWorker(2)
 		if d then return d, st end
+		if store.opsecStrict ~= false then
+			_G._NXHttp.avisarDirecta(false, true)
+			return nil, "opsec_estricto"
+		end
 		_G._NXHttp.avisarDirecta()
 	end
 
@@ -1401,8 +1432,10 @@ end
 -- algo (p. ej. enviar solicitud de amistad) lo exigen: el primer POST devuelve
 -- 403 con el token en la cabecera, y se reintenta con él. Devuelve:
 --   body (tabla o nil), statusCode (número o string), errorsList (tabla)
+local postAuth
+do   -- cachedCsrf dentro del bloque: no gasta un local de raíz
 local cachedCsrf = nil
-local function postAuth(url, payload)
+function postAuth(url, payload)
 	if not httpRequest then return nil, "no_http_request", nil end
 
 	-- [SEGURIDAD] Un POST con CSRF/sesión sale siempre directo, nunca por el worker.
@@ -1441,6 +1474,7 @@ local function postAuth(url, payload)
 	end
 	local errs = (type(body) == "table" and body.errors) or nil
 	return body, res.StatusCode, errs
+end
 end
 
 -- ====================== NX TAGS (etiquetas personalizadas) ======================
@@ -6845,6 +6879,16 @@ do
 	-- Historial de usuarios YA analizados, persistido en el mismo archivo de
 	-- guardado que el tema (store). Máximo 12, sin repetidos, el último primero.
 	if type(store.searchHistory) ~= "table" then store.searchHistory = {} end
+	do   -- caduca a los 30 días; las entradas antiguas sin fecha empiezan a contar hoy
+		local h, ahora, cambio = store.searchHistory, os.time(), false
+		for i = #h, 1, -1 do
+			local e = h[i]
+			if type(e) ~= "table" or (tonumber(e.t) or ahora) < ahora - 2592000 then
+				table.remove(h, i); cambio = true
+			elseif not tonumber(e.t) then e.t = ahora; cambio = true end
+		end
+		if cambio then pcall(saveStore) end
+	end
 
 	function P.recordar(userId, username, displayName)
 		if not userId or not username then return end
@@ -6853,7 +6897,7 @@ do
 			local e = h[i]
 			if type(e) ~= "table" or e.id == userId then table.remove(h, i) end
 		end
-		table.insert(h, 1, { id = userId, name = username, display = displayName or username })
+		table.insert(h, 1, { id = userId, name = username, display = displayName or username, t = os.time() })
 		while #h > 12 do table.remove(h) end
 		pcall(saveStore)
 	end
@@ -8280,6 +8324,14 @@ do
 				for _, snap in ipairs(type(entry) == "table" and entry.snapshots or {}) do snap.sources = nil end
 			end
 		end)
+		-- Caducidad: lo que no se analiza en 30 días se borra también del disco.
+		local limite, caducado = os.time() - 2592000, false
+		for uid, entry in pairs(db) do
+			if type(entry) ~= "table" or (tonumber(entry.lastSeen) or 0) < limite then
+				db[uid] = nil; caducado = true
+			end
+		end
+		if caducado then saveIntel() end
 	end
 	loadIntel()
 
@@ -8461,6 +8513,25 @@ do
 
 	function I.reset()
 		gen = gen + 1
+	end
+
+	-- Borra todos los perfiles guardados (memoria, archivo y copia de respaldo).
+	-- Devuelve true si no queda nada en disco.
+	function I.borrar()
+		gen = gen + 1        -- una tarjeta a medio cargar ya no vuelve a guardar
+		db = {}
+		pendiente = false
+		if not hasFS then return true end
+		local limpio = true
+		for _, f in ipairs({ INTEL_FILE, INTEL_BAK }) do
+			local ok = pcall(function()
+				if not isfile(f) then return end
+				pcall(function() delfile(f) end)
+				if isfile(f) then writefile(f, "[]") end   -- executor sin delfile
+			end)
+			limpio = limpio and ok
+		end
+		return limpio
 	end
 
 	function I.stop()
@@ -11167,13 +11238,55 @@ end
 -- ====================== AJUSTES · MODO OPSEC ======================
 do
 	local DS = _G.NXDS
+	local sub
 	DS.ajustes.fila(5, 2, "Modo OPSEC",
-		"Consultas a Roblox por el worker primero y nunca con la sesión del cliente. Más privado; puede ser algo más lento. Si el worker falla se consulta directo y se avisa.",
+		"Consultas a Roblox por el worker primero y nunca con la sesión del cliente. Más privado; puede ser algo más lento. Si el worker falla, decide el modo estricto.",
 		store.opsec ~= false, function(on)
 			store.opsec = on
 			saveStore()
 			_G._NXHttp.cache = {}; _G._NXHttp.n = 0; _G._NXHttp.bytes = 0   -- no reutilizar respuestas del otro modo
+			DS.ajustes.activar(sub, on)
 		end)
+	sub = DS.ajustes.sub(5, 2)
+	DS.ajustes.fila(sub, 1, "Modo estricto",
+		"Sin worker no hay consulta: Roblox nunca recibe tu IP por esta vía. Apagado, se consulta directo y se avisa.",
+		store.opsecStrict ~= false, function(on)
+			store.opsecStrict = on
+			saveStore()
+		end)
+	DS.ajustes.activar(sub, store.opsec ~= false)
+
+	DS.ajustes.fila(5, 3, "Conexión con GitHub",
+		"Descarga etiquetas, avisos e iconos. GitHub ve tu IP. Apagado, se usa lo ya guardado.",
+		store.github ~= false, function(on)
+			store.github = on
+			saveStore()
+		end)
+
+	local fila = DS.ajustes.fila(5, 4, "Perfiles guardados",
+		"Borra el historial y los datos de perfiles analizados. Lo que no se consulta en 30 días se borra solo.", nil, nil, 110)
+	local boton = DS.makeButton(fila, "Borrar", "secondary", { size = UDim2.fromOffset(110, 28) })
+	boton.AnchorPoint = Vector2.new(1, 0)
+	boton.Position = UDim2.fromScale(1, 0)
+	local turno, confirmar = 0, false
+	boton.MouseButton1Click:Connect(function()
+		turno = turno + 1
+		local mio = turno
+		if not confirmar then   -- no se puede deshacer: pide un segundo clic
+			confirmar = true
+			boton.Text = "¿Seguro?"
+		else
+			confirmar = false
+			_G.NXPlus.limpiarHistorial()
+			local ok = _G.NXIntel.borrar()
+			table.clear(profileCache); table.clear(profileCacheOrder)
+			_G._NXHttp.cache = {}; _G._NXHttp.n = 0; _G._NXHttp.bytes = 0
+			boton.Text = ok and "Borrado" or "Error"
+		end
+		task.delay(4, function()
+			if mio == turno and boton.Parent then confirmar = false; boton.Text = "Borrar" end
+		end)
+	end)
 end
 
 -- ====================== AJUSTES · DESBLOQUEAR FPS ======================
