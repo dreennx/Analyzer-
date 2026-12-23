@@ -27,7 +27,7 @@
 
 NX Analyzer consulta los datos públicos de un perfil de Roblox (identidad, estadísticas, grupos, badges, experiencias, avatar e inventario) y los organiza en pestañas, con puntuaciones orientativas y comprobación de cada respuesta recibida.
 
-El principio del proyecto es sencillo: **no se inventan datos**. Si una fuente falla, el campo aparece como «No disponible»; si el usuario ha ocultado un dato, se indica y no cuenta en su contra.
+El principio del proyecto es sencillo: **no se inventan datos**. Si un dato no se puede obtener, no se muestra ni cuenta en contra del usuario.
 
 NX Analyzer es gratuito.
 
@@ -56,18 +56,19 @@ NX Analyzer es gratuito.
 
 | Pestaña | Contenido |
 |---------|-----------|
-| **Perfil** | Identidad, fecha de creación, antigüedad, descripción, verificación, presencia, suscripción e historial de nombres. |
+| **Perfil** | Identidad, fecha de creación, antigüedad, verificación, actividad, suscripción e historial de nombres. |
 | **Estadísticas** | Amigos, seguidores, seguidos, grupos, badges, favoritos y experiencias creadas. |
 | **Items** | Objetos equipados, precio del avatar, grupos, badges recientes y RAP. |
 | **Análisis** | Puntuaciones de confianza, actividad, influencia y riesgo de cuenta alternativa. |
 | **Huella** | Enlaces e informe copiable. En modo avanzado, también identificadores, recolección profunda y estado de cada fuente. |
-| **Ajustes** | Temas, animaciones, tags, tecla de análisis rápido, notificaciones, FPS, NX Shields, modo avanzado, modo OPSEC y reparación. |
+| **Ajustes** | Temas, animaciones, tags, tecla de análisis rápido, notificaciones, FPS, NX Shields, modo avanzado y modo OPSEC. |
 
 ## Funciones
 
 ### Análisis
 
 - **Análisis rápido**: una tecla analiza a la persona más cercana y un aviso superior muestra el progreso. El aviso se puede desactivar.
+- **Actividad**: indica si el jugador está en tu servidor o, si es tu amigo, a qué juega. Para otras personas depende de lo que Roblox permita consultar.
 - **NX Shields**: comprueba las respuestas de las APIs y descarta las vacías, corruptas o inconsistentes antes de mostrarlas.
 - **NX Intel**: guarda en tu equipo los cambios de perfil observados entre análisis.
 - **Username Decoder**: propone posibles nombres a partir del nombre de usuario. Funciona en local, sin consultas externas.
@@ -85,7 +86,7 @@ NX Analyzer es gratuito.
 - **NX Head Tags**: etiquetas sobre los jugadores registrados en este repositorio. Un clic sobre una etiqueta te teletransporta a la posición de ese jugador.
 - **Barra superior**: jugadores, latencia y FPS en tiempo real.
 - **Desbloquear FPS**: quita el límite de FPS. Está desactivado de forma predeterminada y puede aumentar el consumo y la temperatura del equipo.
-- **Reparar RPA**: revisa la configuración, la caché de iconos y el estado de la interfaz.
+- **Novedades**: tras una actualización aparece una pestaña unida a la ventana con los cambios. Se muestra una sola vez.
 
 ## Cómo interpretar las puntuaciones
 
@@ -114,7 +115,7 @@ Un valor alto no demuestra que una cuenta sea alternativa, y las sugerencias del
 
 ## Limitaciones
 
-- Roblox limita la frecuencia de consultas y exige iniciar sesión para algunos datos; en esos casos el campo aparece como no disponible.
+- Roblox limita la frecuencia de consultas y exige iniciar sesión para algunos datos; en esos casos el campo se oculta. El modo avanzado conserva el detalle de cada fuente.
 - Las funciones disponibles dependen del executor que utilices.
 - Los cambios en las APIs de Roblox pueden afectar temporalmente al funcionamiento.
 

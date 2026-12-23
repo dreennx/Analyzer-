@@ -119,6 +119,7 @@ local function saveStore()
 end
 
 local function loadStore()
+	_G.NXYaUsado = false                                  -- true si había ajustes guardados
 	if not hasFS then return end
 	pcall(function()
 		local raw
@@ -132,6 +133,7 @@ local function loadStore()
 			-- Mezcla GENÉRICA: cualquier clave guardada pisa el default. Así las
 			-- futuras configuraciones se persisten solas sin tocar este loader.
 			for k, v in pairs(decoded) do store[k] = v end
+			_G.NXYaUsado = true
 		end
 	end)
 end
@@ -494,6 +496,19 @@ do
 		btn.MouseButton1Up:Connect(function()
 			if not hovering then tw(btn, DS.motion.base, rest()) end
 		end)
+	end
+
+	-- Fondo común de todas las notificaciones: liso, con el color, el borde y las
+	-- esquinas de las tarjetas del Analyzer. Sigue el tema en vivo.
+	function DS.fondoAviso(inst)
+		inst.BorderSizePixel = 0
+		inst.BackgroundTransparency = 0
+		themed(inst, "BackgroundColor3", "surface")
+		Instance.new("UICorner", inst).CornerRadius = DS.corner.md
+		local st = Instance.new("UIStroke", inst)
+		st.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+		st.Thickness = 1
+		themed(st, "Color", "border")
 	end
 
 	function DS.makeCard(parent, opts)
@@ -956,43 +971,64 @@ do
 		return false
 	end
 
+	-- Única vía hacia el worker: la clave se queda en esta función, nunca en _G.
+	-- Devuelve lo mismo que un pcall: ok, respuesta.
+	_G._NX_PROXY_KEY = nil   -- la dejaban ahí las versiones anteriores
+	_G._NX_pedirWorker = function(cuerpo)
+		return _G._NXHttp.limite(12, httpRequest, {
+			Url = PROXY_URL,
+			Method = "POST",
+			Headers = { ["Content-Type"] = "application/json", ["X-NX-Key"] = PROXY_KEY },
+			Body = HttpService:JSONEncode(cuerpo),
+		})
+	end
+
 	local proxyAlive = true
-	local lastCheck = 0
-	local CHECK_TTL = 15
+	local lastCheck = -math.huge
+	local espera = 15          -- s entre comprobaciones
+	local comprobando = false
 
 	local function checkProxy()
 		if not USE_PROXY or not httpRequest then
 			proxyAlive = false
 			return false
 		end
-		local now = os.clock()
-		if (now - lastCheck) < CHECK_TTL then return proxyAlive end
-		lastCheck = now
-		local ok, res = pcall(httpRequest, {
-			Url = PROXY_URL,
-			Method = "POST",
-			Headers = {
-				["Content-Type"] = "application/json",
-				["X-NX-Key"] = PROXY_KEY,
-			},
-			Body = HttpService:JSONEncode({ method = "GET", url = "https://users.roblox.com/v1/users/1" }),
-		})
-		if ok and res and res.Body and res.Body ~= "" then
-			local sc = tonumber(res.StatusCode)
-			-- 401/403 = clave o dominio rechazados: seguir probándolo solo gasta peticiones.
-			proxyAlive = (sc and sc >= 200 and sc < 500 and sc ~= 429 and sc ~= 401 and sc ~= 403) or false
-		else
-			proxyAlive = false
+		if comprobando then   -- ya hay una en curso: se espera a su resultado
+			local t0 = os.clock()
+			while comprobando and os.clock() - t0 < 26 do task.wait(0.05) end
+			return proxyAlive
 		end
+		if os.clock() - lastCheck < espera then return proxyAlive end
+		comprobando = true
+		local vivo, sc = false, nil
+		pcall(function()
+			for intento = 1, 2 do   -- un fallo suelto no apaga el worker
+				local ok, res = _G._NX_pedirWorker({ method = "GET", url = "https://users.roblox.com/v1/users/1" })
+				sc = ok and res and tonumber(res.StatusCode) or nil
+				vivo = (sc and res.Body and res.Body ~= "" and sc >= 200 and sc < 500
+					and sc ~= 429 and sc ~= 401 and sc ~= 403) or false
+				if vivo or sc == 429 or sc == 401 or sc == 403 then break end
+				if intento == 1 then task.wait(0.5) end
+			end
+		end)
+		proxyAlive = vivo
+		-- 401/403 = clave o dominio rechazados: insistir a menudo solo gasta peticiones.
+		espera = (sc == 401 or sc == 403) and 300 or 15
+		lastCheck = os.clock()
+		comprobando = false
 		return proxyAlive
 	end
 
 	_G._NX_shouldProxy = function(url)
-		if not proxyAlive then return false end
-		return shouldProxy(url)
+		if not shouldProxy(url) then return false end
+		if proxyAlive then return true end
+		-- Caído: se vuelve a probar solo. Con OPSEC se espera al resultado, para no
+		-- salir directo si ya se recuperó; sin OPSEC va en segundo plano.
+		if store.opsec ~= false then return checkProxy() end
+		task.spawn(checkProxy)
+		return false
 	end
 	_G._NX_PROXY_URL = function() return USE_PROXY and PROXY_URL or "" end
-	_G._NX_PROXY_KEY = function() return PROXY_KEY end
 	_G._NX_checkProxy = checkProxy
 end
 
@@ -1023,7 +1059,31 @@ end
 --   • re-resolución tardía de 'request' (executors que lo inyectan tarde)
 --   • cuerpos HTML (páginas de error/challenge) se tratan como fallo
 -- Sin locals de raíz nuevos: el estado vive en _G._NXHttp.
-_G._NXHttp = { cache = {}, n = 0, inflight = {}, cool = {}, active = 0, MAX = 6, TTL = 30 }
+_G._NXHttp = { cache = {}, n = 0, bytes = 0, inflight = {}, cool = {}, active = 0, MAX = 6, TTL = 30 }
+-- pcall con límite de tiempo: una petición colgada no bloquea su turno.
+-- Devuelve ok, respuesta; si se agota el tiempo: false, "timeout".
+_G._NXHttp.limite = function(seg, fn, ...)
+	local hecho, ok, res = false, false, "timeout"
+	local args = { ... }
+	task.spawn(function()
+		local o, r = pcall(fn, unpack(args))
+		if not hecho then hecho, ok, res = true, o, r end
+	end)
+	local t0 = os.clock()
+	while not hecho and os.clock() - t0 < seg do task.wait() end
+	hecho = true
+	return ok, res
+end
+-- Segundos antes de reintentar: Retry-After si lo manda la API (hasta 10 s).
+_G._NXHttp.pausa = function(res, base)
+	for k, v in pairs(res and res.Headers or {}) do
+		if string.lower(k) == "retry-after" then
+			local ra = tonumber(v)
+			if ra and ra > 0 and ra <= 10 then return ra end
+		end
+	end
+	return base
+end
 -- Turno compartido por GET y POST: tope de concurrencia y enfriamiento por host
 -- tras un 429. Si el enfriamiento pasa de 10 s no se envía nada: nil, 429.
 _G._NXHttp.turno = function(url, fn)
@@ -1053,8 +1113,14 @@ _G._NXHttp.turno = function(url, fn)
 end
 -- [OPSEC] Se llama justo antes de cada consulta directa a Roblox con OPSEC activo.
 -- 'fugas' lo lee analyze() para el estado; el aviso sale como mucho cada 60 s.
-_G._NXHttp.avisarDirecta = function()
+_G._NXHttp.avisarDirecta = function(rolimons)
 	local H = _G._NXHttp
+	if rolimons then   -- no es Roblox: aviso propio, sin contar como fuga
+		if H.avisoRoli then return end   -- una vez por sesión
+		H.avisoRoli = true
+		if _G.NXToast then pcall(_G.NXToast, "shield", "OPSEC: Rolimon's se consulta directo y ve tu IP.") end
+		return
+	end
 	H.fugas = (H.fugas or 0) + 1
 	if H.avisoAt and os.clock() - H.avisoAt < 60 then return end
 	H.avisoAt = os.clock()
@@ -1068,7 +1134,9 @@ _G._NXHttp.avisarDirecta = function()
 end
 _G._NXHttp.raw = function(url)
 	local domain = url:match("https?://([^/]+)")
+	local seg = (domain or ""):find("githubusercontent", 1, true) and 30 or 12   -- iconos: descargas grandes
 	local body, statusCode
+	local colgado = false
 	-- Presupuesto TOTAL de peticiones de este GET, sumando worker y directo.
 	-- Antes cada vía tenía 3 intentos propios y un 429 acababa en 9 peticiones.
 	local quedan = 3
@@ -1078,25 +1146,12 @@ _G._NXHttp.raw = function(url)
 	local function tryProxy(intentos)
 		if quedan <= 0 or not (httpRequest and _G._NX_shouldProxy and _G._NX_shouldProxy(url)) then return nil end
 		local pBody, pStatus
-		local proxyUrl = _G._NX_PROXY_URL()
-		local proxyKey = _G._NX_PROXY_KEY()
 		intentos = math.min(intentos, quedan)
 		for attempt = 1, intentos do
 			quedan = quedan - 1
 			pBody, pStatus = nil, nil
-			local proxyBody = {
-				method = "GET",
-				url = url,
-			}
-			local ok, res = pcall(httpRequest, {
-				Url = proxyUrl,
-				Method = "POST",
-				Headers = {
-					["Content-Type"] = "application/json",
-					["X-NX-Key"] = proxyKey,
-				},
-				Body = HttpService:JSONEncode(proxyBody),
-			})
+			local ok, res = _G._NX_pedirWorker({ method = "GET", url = url })
+			if not ok and res == "timeout" then quedan = math.min(quedan, 1) end   -- colgado: solo queda probar la otra vía
 			if ok and res then
 				pBody = res.Body
 				pStatus = res.StatusCode
@@ -1151,11 +1206,14 @@ _G._NXHttp.raw = function(url)
 		-- Sin OPSEC se reserva una petición para el worker, que aquí va de respaldo.
 		local reserva = (not opsec and _G._NX_shouldProxy and _G._NX_shouldProxy(url)) and 1 or 0
 		local intentos = quedan - reserva
-		if opsec and isRbx then _G._NXHttp.avisarDirecta() end
+		if opsec and isRbx then _G._NXHttp.avisarDirecta()
+		elseif opsec and domain and domain:find("rolimons.com", 1, true) then _G._NXHttp.avisarDirecta(true) end
 		for attempt = 1, intentos do
 			quedan = quedan - 1
 			body, statusCode = nil, nil
-			local ok, res = pcall(httpRequest, {Url = url, Method = "GET"})
+			local ok, res = _G._NXHttp.limite(seg, httpRequest, {Url = url, Method = "GET"})
+			colgado = not ok and res == "timeout"
+			if colgado then quedan = math.min(quedan, 1) end
 			if ok and res then
 				body = res.Body
 				statusCode = res.StatusCode
@@ -1187,9 +1245,9 @@ _G._NXHttp.raw = function(url)
 		-- [OPSEC] game:HttpGet sale por el cliente de Roblox y puede adjuntar tu
 		-- sesión: la consulta quedaría ligada a TU cuenta. Bloqueado para Roblox.
 		local ok, res = false, nil
-		if quedan > 0 and not (opsec and isRbx) then
+		if quedan > 0 and not colgado and not (opsec and isRbx) then
 			quedan = quedan - 1
-			ok, res = pcall(function() return game:HttpGet(url) end)
+			ok, res = _G._NXHttp.limite(seg, function() return game:HttpGet(url) end)
 		end
 		if ok and type(res) == "string" and res ~= "" then
 			body, statusCode = res, 200
@@ -1224,7 +1282,12 @@ local function rawGet(url)
 
 	local b, st = H.turno(url, function() return H.raw(url) end)
 
-	if type(b) == "string" and b:match("^%s*<!?[%a]") then b = nil; st = st or "html" end
+	if type(b) == "string" and b:match("^%s*<!?[%a]") then
+		b = nil
+		-- Un 200 con HTML no es una respuesta de la API: que nadie lo lea como éxito.
+		local c = tonumber(st)
+		if not c or (c >= 200 and c < 300) then st = "html" end
+	end
 	local sc = tonumber(st)
 	if b and (sc == nil or (sc >= 200 and sc < 300)) and #b < 262144 then
 		-- Lo caducado se suelta cada TTL (las URL con "?v=hora" nunca se repiten y
@@ -1260,20 +1323,37 @@ local function apiPost(url, payload)
 	if not httpRequest then return nil, "no_http_request" end
 	return _G._NXHttp.turno(url, function()
 
-	local function send(targetUrl, headers, bodyStr)
-		local ok, res = pcall(httpRequest, { Url = targetUrl, Method = "POST", Headers = headers, Body = bodyStr })
-		if ok and res and res.Body and res.Body ~= "" then
-			local ok2, decoded = pcall(function() return HttpService:JSONDecode(res.Body) end)
-			return ok2 and decoded or nil, res.StatusCode
+	-- Presupuesto total de peticiones, igual que en los GET (worker + directo).
+	local quedan = 3
+	local function repetible(c) return c == 429 or c == 502 or c == 503 or c == 504 end
+	local function leer(ok, res)
+		if not (ok and type(res) == "table") then return nil, "connection_failure" end
+		local d
+		if res.Body and res.Body ~= "" then
+			local ok2, dec = pcall(function() return HttpService:JSONDecode(res.Body) end)
+			d = ok2 and dec or nil
 		end
-		return nil, (ok and res and res.StatusCode) or "connection_failure"
+		return d, res.StatusCode or "connection_failure"
+	end
+	-- Hasta 'intentos' envíos; solo repite ante 429/502/503/504, con espera.
+	local function enviar(intentos, pedir)
+		local d, st
+		intentos = math.min(intentos, quedan)
+		for i = 1, intentos do
+			quedan = quedan - 1
+			local ok, res = pedir()
+			d, st = leer(ok, res)
+			if not repetible(tonumber(st)) then break end
+			if i < intentos then task.wait(_G._NXHttp.pausa(ok and res, 0.5 * i)) end
+		end
+		return d, st
 	end
 
-	local function porWorker()
+	local function porWorker(intentos)
 		if not (_G._NX_shouldProxy and _G._NX_shouldProxy(url)) then return nil end
-		local d, st = send(_G._NX_PROXY_URL(),
-			{ ["Content-Type"] = "application/json", ["X-NX-Key"] = _G._NX_PROXY_KEY() },
-			HttpService:JSONEncode({ method = "POST", url = url, headers = { ["Content-Type"] = "application/json" }, body = payload }))
+		local d, st = enviar(intentos, function()
+			return _G._NX_pedirWorker({ method = "POST", url = url, headers = { ["Content-Type"] = "application/json" }, body = payload })
+		end)
 		local c = tonumber(st)
 		-- Mismo criterio que en los GET: un fallo del propio worker no es respuesta.
 		if type(d) ~= "table" or c == 429 or (c and c >= 500) or (d.error ~= nil and d.errors == nil) then return nil end
@@ -1283,19 +1363,22 @@ local function apiPost(url, payload)
 	-- [OPSEC] Igual que los GET: primero el worker; si falla, directo.
 	local opsec = (store.opsec ~= false)
 	if opsec then
-		local d, st = porWorker()
+		local d, st = porWorker(2)
 		if d then return d, st end
 		_G._NXHttp.avisarDirecta()
 	end
 
-	-- 1) Directo a Roblox
-	local data, status = send(url, { ["Content-Type"] = "application/json" }, HttpService:JSONEncode(payload))
+	-- 1) Directo a Roblox. Sin OPSEC se reserva una petición para el worker.
+	local data, status = enviar(opsec and quedan or 2, function()
+		return _G._NXHttp.limite(12, httpRequest, { Url = url, Method = "POST",
+			Headers = { ["Content-Type"] = "application/json" }, Body = HttpService:JSONEncode(payload) })
+	end)
 	local sc = tonumber(status)
 	if data and not (sc == 429 or (sc and sc >= 500)) then return data, status end
 
 	-- 2) [SEGURIDAD] Proxy solo como respaldo; solo viaja el payload público, sin cookies/CSRF.
 	if not opsec then
-		local pData, pStatus = porWorker()
+		local pData, pStatus = porWorker(1)
 		if pData then return pData, pStatus end
 	end
 	return data, status
@@ -1310,43 +1393,20 @@ local cachedCsrf = nil
 local function postAuth(url, payload)
 	if not httpRequest then return nil, "no_http_request", nil end
 
-	-- [SEGURIDAD] Nunca enrutar POST con CSRF/sesión por el proxy externo.
-	local viaProxy = false
-
+	-- [SEGURIDAD] Un POST con CSRF/sesión sale siempre directo, nunca por el worker.
+	-- Pasa por el mismo turno que el resto: tope de concurrencia y espera tras 429.
 	local function doReq(token)
-		local headers = { ["Content-Type"] = "application/json" }
-		if token then headers["X-CSRF-TOKEN"] = token end
-
-		if viaProxy then
-			local proxyUrl = _G._NX_PROXY_URL()
-			local proxyKey = _G._NX_PROXY_KEY()
-			local ok, res = pcall(httpRequest, {
-				Url = proxyUrl,
-				Method = "POST",
-				Headers = {
-					["Content-Type"] = "application/json",
-					["X-NX-Key"] = proxyKey,
-				},
-				Body = (function()
-					local pBody = {
-						method = "POST",
-						url = url,
-						headers = headers,
-						body = payload or {},
-					}
-					return HttpService:JSONEncode(pBody)
-				end)(),
-			})
-			if not ok or not res then return nil end
-			return res
-		else
-			local ok, res = pcall(httpRequest, {
+		local r = _G._NXHttp.turno(url, function()
+			local headers = { ["Content-Type"] = "application/json" }
+			if token then headers["X-CSRF-TOKEN"] = token end
+			local ok, res = _G._NXHttp.limite(12, httpRequest, {
 				Url = url, Method = "POST", Headers = headers,
 				Body = HttpService:JSONEncode(payload or {}),
 			})
-			if not ok or not res then return nil end
-			return res
-		end
+			if not ok or type(res) ~= "table" then return nil, "connection_failure" end
+			return res, res.StatusCode
+		end)
+		return r
 	end
 
 	local res = doReq(cachedCsrf)
@@ -2058,13 +2118,13 @@ do
 		end
 		if not S.flags.api then
 			-- Protección OFF: se devuelve lo recibido sin capa de verificación.
-			return decoded, status
+			return decoded, (not jsonOk) and "json" or status
 		end
 		local clean, err = S.inspect(decoded, status, jsonOk)
 		if err then
 			S.stats.blocked = S.stats.blocked + 1
 			S.last = { err = err, url = url, time = os.clock() }
-			return nil, status
+			return nil, (not jsonOk) and "json" or status   -- 200 con JSON roto no es un 200
 		end
 		return clean, status
 	end
@@ -2336,7 +2396,7 @@ local _ns_seed = {100,114,101,101,110,110,120,0x33,0x2E,0x39,0x2E,0x33}
 local function countPaged(url, limit)
 	limit = limit or 100
 	local data, status = apiGet(url .. (url:find("%?") and "&" or "?") .. "limit=" .. limit)
-	if not data or not data.data then return nil, status end
+	if type(data) ~= "table" or type(data.data) ~= "table" then return nil, status end
 	local n = #data.data
 	if data.nextPageCursor and data.nextPageCursor ~= "" then return n .. "+" end
 	return n
@@ -2344,7 +2404,7 @@ end
 
 local function simpleCount(url, key)
 	local data = apiGet(url)
-	if data and data[key] ~= nil then return data[key] end
+	if type(data) == "table" and data[key] ~= nil then return data[key] end
 	return nil
 end
 
@@ -2367,15 +2427,16 @@ end
 --  chunk principal roza el límite de 200 registros de Luau por el módulo de
 --  head tags pegado al final.)
 local function getUserIdByName(name)
-	for attempt = 1, 3 do   -- 2 reintentos + intento inicial
+	for attempt = 1, 2 do   -- apiPost ya repite por su cuenta ante un 429
 		local data, status = apiPost("https://users.roblox.com/v1/usernames/users", {
 			usernames = { name }, excludeBannedUsers = false,
 		})
-		if data and data.data and data.data[1] then
-			return data.data[1].id, data.data[1].name, nil
+		local lista = type(data) == "table" and type(data.data) == "table" and data.data or nil
+		if lista and type(lista[1]) == "table" and lista[1].id then
+			return lista[1].id, lista[1].name, nil
 		end
-		if status == 200 and data then return nil, nil, "not_found" end
-		if attempt <= 2 then task.wait(1) end
+		if tonumber(status) == 200 and lista then return nil, nil, "not_found" end
+		if attempt <= 1 then task.wait(1) end
 	end
 
 	for attempt = 1, 3 do
@@ -2385,9 +2446,9 @@ local function getUserIdByName(name)
 		-- así que este fallback entero estaba MUERTO. Se pide el mínimo legal (10)
 		-- y se recorre la lista buscando la coincidencia exacta (antes solo se
 		-- miraba data[1], que con 10 resultados ya no tiene por qué ser el bueno).
-		local s, status = apiGet("https://users.roblox.com/v1/users/search?keyword="
+		local s = apiGet("https://users.roblox.com/v1/users/search?keyword="
 			.. HttpService:UrlEncode(name) .. "&limit=10")
-		if s and s.data then
+		if type(s) == "table" and type(s.data) == "table" then
 			if s.data[1] then
 				-- La API a veces devuelve entradas SIN 'name' (datos parciales).
 				-- Antes, `s.data[1].name:lower()` lanzaba error aquí dentro del
@@ -2406,8 +2467,6 @@ local function getUserIdByName(name)
 			else
 				return nil, nil, "not_found"
 			end
-		elseif status == 200 then
-			return nil, nil, "not_found"
 		end
 		if attempt <= 2 then task.wait(1) end
 	end
@@ -2429,7 +2488,9 @@ local function getAvatar(userId)
 	local ok, thumb = pcall(function()
 		return Players:GetUserThumbnailAsync(userId, Enum.ThumbnailType.HeadShot, Enum.ThumbnailSize.Size420x420)
 	end)
-	local img = (ok and type(thumb) == "string" and thumb ~= "" and thumb) or "rbxassetid://0"
+	-- Un fallo no se guarda: la próxima vez se vuelve a pedir.
+	if not (ok and type(thumb) == "string" and thumb ~= "") then return nil end
+	local img = thumb
 	-- Evicción FIFO: sin tope, en sesiones largas (Explorador de amigos saltando
 	-- de cuenta en cuenta) se acumulan cientos de thumbnails sin liberarse nunca.
 	-- El string ya guardado en data.AvatarUrl sigue válido aunque se desaloje.
@@ -2514,11 +2575,37 @@ end
 
 -- ====================== ESTADO / PRESENCIA ======================
 -- 0 Offline · 1 Online (web/app) · 2 InGame · 3 InStudio
--- Devuelve: texto, color, placeId, gameId(jobId), tipo
+-- Devuelve: texto, color, placeId, gameId(jobId), tipo, sinPermiso
 local function getPresence(userId)
-	local pres = apiPost("https://presence.roblox.com/v1/presence/users", { userIds = { userId } })
-	if not pres or not pres.userPresences or not pres.userPresences[1] then
-		return "No disponible", C.subtext, nil, nil, nil   -- sin respuesta NO es "offline" (0)
+	-- 1) Está en tu servidor: se sabe sin preguntar a nadie.
+	if Players:GetPlayerByUserId(userId) then
+		return userId == player.UserId and "Jugando ahora" or "Jugando en tu servidor", C.good, game.PlaceId, nil, 2
+	end
+	-- 2) Es tu amigo: Roblox te da su actividad con tu lista de amigos conectados.
+	if _G._nxFriendCache and _G._nxFriendCache[userId] then
+		local ok, lista = pcall(function() return player:GetFriendsOnline(200) end)
+		if ok and type(lista) == "table" then
+			for _, a in ipairs(lista) do
+				if a.VisitorId == userId then
+					local lt = a.LocationType
+					local loc = type(a.LastLocation) == "string" and a.LastLocation ~= "" and a.LastLocation or nil
+					if lt == 1 or lt == 4 or lt == 5 then
+						return "Jugando" .. (loc and (": " .. loc) or ""), C.good, a.PlaceId, a.GameId, 2
+					elseif lt == 3 or lt == 6 then
+						return "En Studio", C.warn, nil, nil, 3
+					end
+					return "Online", C.good, nil, nil, 1
+				end
+			end
+			if #lista < 200 then return "Offline", C.subtext, nil, nil, 0 end
+		end
+	end
+	-- 3) API de presencia. Sin dato devuelve nil: la interfaz no enseña la fila.
+	local pres, st = apiPost("https://presence.roblox.com/v1/presence/users", { userIds = { userId } })
+	if type(pres) ~= "table" or type(pres.userPresences) ~= "table" or type(pres.userPresences[1]) ~= "table" then
+		-- Sin respuesta NO es "offline" (0). 401/403: Roblox exige sesión (dic 2026).
+		st = tonumber(st)
+		return nil, C.subtext, nil, nil, nil, st == 401 or st == 403
 	end
 	local p = pres.userPresences[1]
 	local t = p.userPresenceType
@@ -2534,7 +2621,7 @@ local function getPresence(userId)
 	elseif t == 0 then
 		return "Offline", C.subtext, nil, nil, t
 	end
-	return "No disponible", C.subtext, nil, nil, nil
+	return nil, C.subtext, nil, nil, nil
 end
 
 -- Color de presencia derivado del TIPO (no del color del tema viejo). Así,
@@ -2547,17 +2634,18 @@ local function presenceColorFor(t)
 end
 
 -- ====================== ITEMS EQUIPADOS (avatar actual) + PRECIO ======================
--- Devuelve: lista de { id, name, price } y el precio TOTAL del avatar.
+-- Devuelve: lista de { id, name, price }, el precio TOTAL del avatar y cuántos
+-- items quedaron sin respuesta (si > 0, el total es un mínimo).
 -- price viene del catálogo (lowestPrice para limiteds, price para normales).
 -- Si un item es gratis o sin precio, cuenta como 0.
 local function getWornItems(userId)
 	local data = apiGet("https://avatar.roblox.com/v1/users/" .. userId .. "/currently-wearing")
-	if not data or not data.assetIds then return nil, nil end
+	if type(data) ~= "table" or type(data.assetIds) ~= "table" then return nil, nil end
 	local items = {}
 	for _, id in ipairs(data.assetIds) do
 		table.insert(items, { id = id, name = nil, price = nil })
 	end
-	local total = nil
+	local total, faltan = nil, 0
 	-- pedir nombres + precios en lote (catálogo). Si falla, quedan solo los IDs.
 	if #items > 0 then
 		local ids = {}
@@ -2590,28 +2678,32 @@ local function getWornItems(userId)
 			while pend > 0 and (os.clock() - t0) < 12 do task.wait(0.05) end
 			if #data2 > 0 then resp = { data = data2 } end
 		end
-		if resp and resp.data then
+		if type(resp) == "table" and type(resp.data) == "table" then
 			total = 0
 			local byId = {}
-			for _, d in ipairs(resp.data) do byId[d.id] = d end
+			for _, d in ipairs(resp.data) do
+				if type(d) == "table" and d.id then byId[d.id] = d end
+			end
 			for _, it in ipairs(items) do
 				local d = byId[it.id]
 				if d then
 					it.name = d.name
 					it.price = d.lowestPrice or d.price or 0
 					total = total + (tonumber(it.price) or 0)
+				else
+					faltan = faltan + 1
 				end
 			end
 		end
 	end
-	return items, total
+	return items, total, faltan
 end
 
 -- ====================== GRUPOS CON RANGO ======================
 local function getGroupsDetailed(userId)
 	-- Misma URL que el contador de grupos: sale de la caché HTTP.
 	local data = apiGet("https://groups.roblox.com/v1/users/" .. userId .. "/groups/roles?limit=100")
-	if not data or not data.data then return nil end
+	if type(data) ~= "table" or type(data.data) ~= "table" then return nil end
 	local list = {}
 	for _, g in ipairs(data.data) do
 		table.insert(list, {
@@ -2628,7 +2720,7 @@ local function getRecentBadges(userId, limit)
 	limit = limit or 10
 	local data = apiGet("https://badges.roblox.com/v1/users/" .. userId
 		.. "/badges?limit=" .. limit .. "&sortOrder=Desc")
-	if not data or not data.data then return nil end
+	if type(data) ~= "table" or type(data.data) ~= "table" then return nil end
 	local list = {}
 	for _, b in ipairs(data.data) do
 		table.insert(list, { name = b.name, id = b.id })
@@ -2640,65 +2732,18 @@ end
 -- Fuente principal: inventario oficial de Roblox (suma de recentAveragePrice).
 -- Respaldo: Rolimon's (web externa; algunos executors/redes no llegan a ella).
 -- Devuelve: tabla {rap, premium, fuente, parcial} o (nil, motivo).
--- motivo = "privado" | "movida" | "sin_respuesta" | "sin_datos"  -> la UI dice
+-- motivo = "privado" | "sin_respuesta" | "sin_datos"  -> la UI dice
 -- la verdad en vez de echarle la culpa al executor.
 local function getRAP(userId)
+	-- Única ruta de Rolimon's que sigue viva (dic 2026): { success, rap, value, premium }.
 	local function rolimons()
-		-- Endpoint vigente (comprobado 2026-12-07): devuelve { success, rap, value, premium }.
-		do
-			local d = apiGet("https://api.rolimons.com/players/v1/playerinfo/" .. userId)
-			if type(d) == "table" and d.success == true and (d.rap ~= nil or d.value ~= nil) then
-				return { rap = d.rap or d.value, premium = d.premium }
-			end
-			if type(d) == "table" and tonumber(d.code or 0) == 3 then
-				return nil, "sin_datos"   -- Rolimon's respondió: no tiene a este jugador
-			end
+		local d, st = apiGet("https://api.rolimons.com/players/v1/playerinfo/" .. userId)
+		if type(d) == "table" and d.success == true and (d.rap ~= nil or d.value ~= nil) then
+			return { rap = d.rap or d.value, premium = d.premium }
 		end
-		local data, status = apiGet("https://api.rolimons.com/players/v2/player/" .. userId)
-		if type(data) == "table" then
-			if data.success == false then
-				local msg = tostring(data.message or "")
-				if msg:find("moved") or msg:find("new url") or tonumber(status) == 404 then
-					return nil, "movida"
-				end
-				return nil, "sin_datos"
-			end
-			local valor = data.value or data.rap
-			if data.player_data then
-				if type(data.player_data) == "table" then
-					valor = data.player_data.rap or data.player_data.value or data.player_data[1] or valor
-				end
-			end
-			if valor ~= nil then
-				return { rap = valor, premium = data.premium or (data.player_data and type(data.player_data) == "table" and data.player_data.premium) }
-			end
-		end
-		local data2 = apiGet("https://www.rolimons.com/playerapi/player/" .. userId)
-		if type(data2) == "table" and data2.success ~= false then
-			local valor = data2.value or data2.rap
-			if valor ~= nil then
-				return { rap = valor, premium = data2.premium }
-			end
-		end
-		local data3 = apiGet("https://www.rolimons.com/api/playerassets/" .. userId)
-		if type(data3) == "table" and data3.success ~= false then
-			local items = data3.playerAssets or data3.items
-			if type(items) == "table" then
-				local totalRap = 0
-				for _, item in pairs(items) do
-					if type(item) == "table" then
-						totalRap = totalRap + (item.rap or item[3] or 0)
-					elseif type(item) == "number" then
-						totalRap = totalRap + item
-					end
-				end
-				if totalRap > 0 then
-					return { rap = totalRap, premium = nil }
-				end
-			end
-		end
-		if not data then return nil, "sin_respuesta" end
-		return nil, "sin_datos"
+		-- 404 o success=false: respondió, pero no tiene a este jugador.
+		if type(d) == "table" or tonumber(st) == 404 then return nil, "sin_datos" end
+		return nil, "sin_respuesta"
 	end
 
 	-- 1) Roblox: 100 limiteds por página, tope de 10 páginas.
@@ -2815,7 +2860,7 @@ local function computeTrust(data)
 
 	-- PENALIZACIÓN: cuenta vieja pero "fantasma" (solo con ceros confirmados)
 	local ghost = (days >= 730) and badges == 0 and groups == 0 and games == 0 and favs == 0
-		and data.Groups ~= nil and data.CreatedGames ~= nil and data.Favorites ~= nil
+		and data.Badges ~= nil and data.Groups ~= nil and data.CreatedGames ~= nil and data.Favorites ~= nil
 	if ghost then
 		local penalty = (data.Friends ~= nil and friends <= 1) and 25 or 15
 		add(-penalty, "Cuenta antigua sin actividad (-" .. penalty .. ")")
@@ -3048,7 +3093,7 @@ local function computeAltRisk(data)
 		{ "Actividad", activityRisk, 25, actMax > 0 },
 		{ "Red social", socialRisk, 20, socMax > 0 },
 		{ "Perfil", profileRisk, 15, true },
-		{ "Verificación", verifyRisk, 10, true },
+		{ "Verificación", verifyRisk, 10, data.Verified ~= "No disponible" },
 		{ "Historial", historyRisk, 5, true },
 	}
 	local suma, pesos, breakdown = 0, 0, {}
@@ -3337,6 +3382,10 @@ local function gatherData(userId)
 	local results = {}
 	local pending = 11   -- 7 contadores + perfil moderno + grupo primario + presence + avatar
 	local badgesSinPermiso, juegosPag1 = false, nil
+	-- Consultas sin contador propio. true = falló o no llegó a tiempo; pasa a false
+	-- si respondió o si Roblox exige sesión (repetir da lo mismo).
+	local fallo = { Presence = true, ProfileApi = true, PrimaryGroup = true }
+	local function sinPermiso(st) st = tonumber(st); return st == 401 or st == 403 end
 
 	local function task_fetch(key, fn)
 		task.spawn(function()
@@ -3374,7 +3423,7 @@ local function gatherData(userId)
 		end
 		if result == nil then
 			local data = apiGet("https://badges.roblox.com/v1/users/" .. userId .. "/badges?limit=10")
-			if data and data.data then
+			if type(data) == "table" and type(data.data) == "table" then
 				local n = #data.data
 				if data.nextPageCursor and data.nextPageCursor ~= "" then
 					return n .. "+"
@@ -3430,23 +3479,30 @@ local function gatherData(userId)
 	end)
 
 	task_fetch("ProfileApi", function()
-		local resp = apiPost("https://apis.roblox.com/user-profile-api/v1/user/profiles/get-profiles", {
+		local resp, st = apiPost("https://apis.roblox.com/user-profile-api/v1/user/profiles/get-profiles", {
 			userIds = { userId },
 			fields  = { "names.username", "names.displayName", "names.combinedName", "isVerified", "isDeleted", "friends.friendsCount" },
 		})
+		fallo.ProfileApi = not sinPermiso(st)
 		if type(resp) ~= "table" or type(resp.profileDetails) ~= "table" then return nil end
 		local d = resp.profileDetails[1]
 		if type(d) ~= "table" then return nil end
+		fallo.ProfileApi = false
 		return d
 	end)
 
 	task_fetch("PrimaryGroup", function()
-		local primary = apiGet("https://groups.roblox.com/v1/users/" .. userId .. "/groups/primary/role")
+		local primary, st = apiGet("https://groups.roblox.com/v1/users/" .. userId .. "/groups/primary/role")
+		-- 200 + null = no tiene. Los 4xx (menos 429) también son una respuesta.
+		local c = tonumber(st)
+		fallo.PrimaryGroup = not (c and c >= 200 and c < 500 and c ~= 429)
 		return (type(primary) == "table" and type(primary.group) == "table") and primary or nil
 	end)
 
 	task_fetch("Presence", function()
-		return {getPresence(userId)}
+		local p = { getPresence(userId) }
+		fallo.Presence = p[5] == nil and not p[6]
+		return p
 	end)
 
 	task_fetch("Avatar", function() return getAvatar(userId) end)
@@ -3505,6 +3561,10 @@ local function gatherData(userId)
 		vFriends = Shield.check("Friends", results.Friends, Shield.valid.count)
 	end
 
+	for _, campo in ipairs({ "Presence", "ProfileApi", "PrimaryGroup" }) do
+		if fallo[campo] then Shield.mark(campo, "missing", "la API no respondió") end
+	end
+
 	local estado = Shield.finish()
 	local estadoScan = estado
 	if not Shield.flags.api and not Shield.flags.data then
@@ -3527,6 +3587,24 @@ local function gatherData(userId)
 		end
 	end
 
+	-- Ausente no es "No". La insignia tiene segunda fuente: el perfil moderno.
+	local function siNo(v)
+		if type(v) ~= "boolean" then return "No disponible" end
+		return v and "Sí" or "No"
+	end
+	-- Sin presencia en vivo: la última fecha en que se actualizó un juego suyo.
+	if not presText and juegosPag1 then
+		local ultima = ""
+		for _, g in ipairs(juegosPag1.data) do
+			local f = type(g) == "table" and type(g.updated) == "string" and g.updated:sub(1, 10) or ""
+			if f > ultima then ultima = f end
+		end
+		if ultima ~= "" then presText = "Juego actualizado: " .. ultima end
+	end
+
+	local verificado = profile.hasVerifiedBadge
+	if type(verificado) ~= "boolean" then verificado = paVerified end
+
 	local salida = {
 		-- Perfil moderno (user-profile-api). nil = no se pudo comprobar.
 		IsDeleted      = paDeleted,
@@ -3540,8 +3618,8 @@ local function gatherData(userId)
 		DisplayName    = vDisplay or vName,
 		Description    = (vDesc and vDesc ~= "" and vDesc) or (descOculta and "No disponible (Roblox no la envía)") or "Sin descripción",
 		DescHidden     = descOculta,
-		Banned         = profile.isBanned and "Sí" or "No",
-		Verified       = profile.hasVerifiedBadge and "Sí" or "No",
+		Banned         = siNo(profile.isBanned),
+		Verified       = siNo(verificado),
 		Created        = createdDate or "No disponible",
 		AccountAge     = accountAge or "No disponible",
 		AccountAgeDays  = accountAgeDays or 0,   -- NÚMERO (fuente única para heurísticas)
@@ -3640,7 +3718,7 @@ do
 end
 
 -- Espera a que un icono esté descargado; true si ya se puede usar. Tras 30 s
--- comprueba una vez por segundo (Reparar puede traerlo más tarde) y termina si
+-- comprueba una vez por segundo (la descarga puede ir lenta) y termina si
 -- el elemento 'inst' se destruyó o si esta ejecución ya no es la actual.
 _G.NXEsperaIcono = function(key, inst)
 	local duenio, t = _G.NXDuenio, 0
@@ -4063,7 +4141,7 @@ do
 			mirar(capa)
 			if #p > 0 then lista[#lista + 1] = { capa, dy, p } end
 		end
-		local ventana = { main = true, WindowShadow = true, ResizeGrip = true }
+		local ventana = { main = true, WindowShadow = true, ResizeGrip = true, NXNovedades = true }
 		anadir(gui, 16, function(n) return ventana[n] end)
 		anadir(gui, -12, function(n) return n == "PrismHUD" end)
 		anadir(gui, 0, function(n) return not ventana[n] and n ~= "PrismHUD" end)
@@ -4998,6 +5076,7 @@ Instance.new("UICorner", tabIndicator).CornerRadius = _G.NXDS.corner.sm
 themed(tabIndicator, "BackgroundColor3", "accent")
 
 local function syncTabIndicator(animate)
+	if NXWin.enNovedades then tabIndicator.Visible = false; return end
 	if not activeTab or not activeTab.Parent then return end
 	local mainSize = main.AbsoluteSize
 	local mainPos = main.AbsolutePosition
@@ -5122,6 +5201,7 @@ end
 track(main:GetPropertyChangedSignal("Size"):Connect(function() NXWin.fitTabs() end))
 
 local function showPage(page)
+	if NXWin.cerrarNovedades then NXWin.cerrarNovedades(true) end
 	for _, p in pairs(pages) do
 		if p ~= page then
 			p.Visible = false
@@ -6066,9 +6146,9 @@ function resolveNames(ids)
 		local res = apiPost("https://users.roblox.com/v1/users", {
 			userIds = chunk, excludeBannedUsers = false,
 		})
-		if res and res.data then
+		if type(res) == "table" and type(res.data) == "table" then
 			for _, u in ipairs(res.data) do
-				map[u.id] = { name = u.name, displayName = u.displayName, verified = u.hasVerifiedBadge }
+				if type(u) == "table" and u.id then map[u.id] = { name = u.name, displayName = u.displayName, verified = u.hasVerifiedBadge } end
 			end
 		end
 		chunk = {}
@@ -8274,6 +8354,7 @@ do
 
 	local function buildSnapshot(data)
 		local now = os.time()
+		local siNo = { ["Sí"] = true, ["No"] = false }
 		return {
 			username    = data.Username,
 			displayName = data.DisplayName,
@@ -8282,8 +8363,8 @@ do
 			following   = data.Following,
 			groups      = data.Groups,
 			badges      = data.Badges,
-			verified    = (data.Verified == "Sí"),
-			banned      = (data.Banned == "Sí"),
+			verified    = siNo[data.Verified],   -- nil = no se pudo comprobar
+			banned      = siNo[data.Banned],
 			deleted     = data.IsDeleted,   -- nil = no se pudo comprobar
 			collected_at = now,
 			first_seen   = now,
@@ -8782,7 +8863,7 @@ do
 end
 
 -- ====================== TOAST NOTIFICATION ======================
--- Notificación glass premium con animación pill-expand. Parent = main.
+-- Notificación corta dentro de la ventana. Parent = main.
 -- Todo en do..end: NO gasta locals de raíz.
 do
 -- toast·nx·e5d07
@@ -8805,17 +8886,9 @@ do
 		toast.Size = UDim2.new(0, 0, 0, 40)
 		toast.AnchorPoint = Vector2.new(0.5, 0)
 		toast.Position = UDim2.new(0.5, 0, 0, 6)
-		toast.BackgroundColor3 = C.elevated
-		toast.BackgroundTransparency = 0.12
-		toast.BorderSizePixel = 0
 		toast.ZIndex = 100
 		toast.ClipsDescendants = true
-		Instance.new("UICorner", toast).CornerRadius = UDim.new(0, 20)
-		themed(toast, "BackgroundColor3", "elevated")
-
-		local tStroke = Instance.new("UIStroke", toast)
-		tStroke.Color = C.accent; tStroke.Thickness = 1; tStroke.Transparency = 0.5
-		themed(tStroke, "Color", "accent")
+		_G.NXDS.fondoAviso(toast)
 
 		local iconAsset = ""
 		if _G.NXIcons and type(_G.NXIcons) == "table" and iconKey then
@@ -8898,7 +8971,7 @@ end
 
 -- ====================== JOIN TOAST · amigos · pantalla ======================
 -- Reemplaza la notificación nativa de Roblox "X se unió a ti".
--- Mismo diseño glass que la bienvenida (lo dibuja _G.NXBienvenida, más abajo).
+-- Mismo diseño que la bienvenida (lo dibuja _G.NXBienvenida, más abajo).
 -- Solo se dispara cuando un AMIGO se une al servidor.
 -- toast·join·nx·e5d07
 do
@@ -8951,7 +9024,7 @@ do
 	end))
 end
 
--- ====================== AVISOS GLASS · bienvenida y amigos ======================
+-- ====================== AVISOS · bienvenida y amigos ======================
 -- "Welcome <nombre>". El nombre sale de store.welcomeName (Ajustes) y, si está
 -- vacío, del DisplayName. Solo cambia este texto: la cuenta no se toca.
 do
@@ -9044,7 +9117,7 @@ do
 		local tope = math.max(200, math.min(440, ((cam and cam.ViewportSize.X) or 1280) - 48))
 		local ancho = math.clamp(math.ceil(medida) + TX + 26, math.min(240, tope), tope)
 
-		-- El grupo lleva margen para que quepan la sombra y el resplandor.
+		-- El grupo lleva margen para que quepa la sombra.
 		local raiz = Instance.new("CanvasGroup")
 		raiz.Name = "Aviso"
 		raiz.AnchorPoint = Vector2.new(0.5, 0)
@@ -9053,24 +9126,20 @@ do
 		raiz.BackgroundTransparency = 1
 		raiz.GroupTransparency = 1
 
-		local function halo(nombre, rol, transp, extra, dy)
-			local h = Instance.new("ImageLabel")
-			h.Name = nombre
-			h.BackgroundTransparency = 1
-			h.Image = "rbxassetid://6014261993"
-			h.ScaleType = Enum.ScaleType.Slice
-			h.SliceCenter = Rect.new(49, 49, 450, 450)
-			h.ImageTransparency = transp
-			h.AnchorPoint = Vector2.new(0.5, 0.5)
-			h.Position = UDim2.new(0.5, 0, 0.5, dy)
-			h.Size = UDim2.fromOffset(ancho + extra, ALTO + extra)
-			h.ZIndex = 1
-			if rol then themed(h, "ImageColor3", rol) else h.ImageColor3 = Color3.new(0, 0, 0) end
-			h.Parent = raiz
-			return h
-		end
-		halo("Sombra", nil, 0.45, 34, 4)
-		local luz = halo("Resplandor", "accent", 0.55, 44, 0)
+		-- La misma sombra suave que la ventana principal.
+		local sombra = Instance.new("ImageLabel")
+		sombra.Name = "Sombra"
+		sombra.BackgroundTransparency = 1
+		sombra.Image = "rbxassetid://6014261993"
+		sombra.ImageColor3 = Color3.new(0, 0, 0)
+		sombra.ImageTransparency = 0.6
+		sombra.ScaleType = Enum.ScaleType.Slice
+		sombra.SliceCenter = Rect.new(49, 49, 450, 450)
+		sombra.AnchorPoint = Vector2.new(0.5, 0.5)
+		sombra.Position = UDim2.fromScale(0.5, 0.5)
+		sombra.Size = UDim2.fromOffset(ancho + 28, ALTO + 28)
+		sombra.ZIndex = 1
+		sombra.Parent = raiz
 
 		local function capa(nombre, z, transp, padre)
 			local f = Instance.new("Frame")
@@ -9082,51 +9151,11 @@ do
 			return f
 		end
 		local function redondo(inst, radio) Instance.new("UICorner", inst).CornerRadius = radio end
-		local function degradado(inst, giro, puntos)      -- opacidad por tramos
-			local g = Instance.new("UIGradient", inst)
-			g.Rotation = giro
-			local k = {}
-			for i, p in ipairs(puntos) do k[i] = NumberSequenceKeypoint.new(p[1], p[2]) end
-			g.Transparency = NumberSequence.new(k)
-			return g
-		end
-		local BLANCO = Color3.new(1, 1, 1)
 
-		-- Cristal: base translúcida del tema.
-		local vidrio = capa("Vidrio", 2, 0.18, raiz)
-		vidrio.Position = UDim2.fromOffset(MARGEN, MARGEN)
-		vidrio.Size = UDim2.fromOffset(ancho, ALTO)
-		themed(vidrio, "BackgroundColor3", "card")
-		redondo(vidrio, UDim.new(0, 18))
-
-		-- Luz que baña la esquina superior y reflejo que cruza una sola vez. Son
-		-- degradados sobre capas redondeadas: nunca se salen de las esquinas.
-		local brillo = capa("Brillo", 3, 0, vidrio)
-		brillo.Size = UDim2.fromScale(1, 1)
-		brillo.BackgroundColor3 = BLANCO
-		redondo(brillo, UDim.new(0, 18))
-		degradado(brillo, 60, { { 0, 0.80 }, { 0.45, 0.96 }, { 1, 1 } })
-		local reflejo = capa("Reflejo", 4, 0, vidrio)
-		reflejo.Size = UDim2.fromScale(1, 1)
-		reflejo.BackgroundColor3 = BLANCO
-		redondo(reflejo, UDim.new(0, 18))
-		local barrido = degradado(reflejo, 20, { { 0, 1 }, { 0.42, 1 }, { 0.5, 0.78 }, { 0.58, 1 }, { 1, 1 } })
-		barrido.Offset = Vector2.new(-1, 0)
-
-		-- Borde iluminado: la luz recorre el contorno mientras está visible.
-		local borde = Instance.new("UIStroke", vidrio)
-		borde.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
-		borde.Thickness = 1.4
-		themed(borde, "Color", "accent")
-		local giro = degradado(borde, 35, { { 0, 0 }, { 0.35, 0.55 }, { 0.65, 0.8 }, { 1, 0.15 } })
-
-		-- Filo especular superior.
-		local filo = capa("Filo", 5, 0, vidrio)
-		filo.AnchorPoint = Vector2.new(0.5, 0)
-		filo.Position = UDim2.new(0.5, 0, 0, 1)
-		filo.Size = UDim2.new(1, -36, 0, 1)
-		filo.BackgroundColor3 = BLANCO
-		degradado(filo, 0, { { 0, 1 }, { 0.5, 0.25 }, { 1, 1 } })
+		local fondo = capa("Fondo", 2, 0, raiz)
+		fondo.Position = UDim2.fromOffset(MARGEN, MARGEN)
+		fondo.Size = UDim2.fromOffset(ancho, ALTO)
+		_G.NXDS.fondoAviso(fondo)
 
 		local avatar = Instance.new("ImageLabel")
 		avatar.Name = "Avatar"
@@ -9136,12 +9165,9 @@ do
 		avatar.BorderSizePixel = 0
 		avatar.Image = imagen
 		avatar.ZIndex = 6
-		themed(avatar, "BackgroundColor3", "surface")
+		themed(avatar, "BackgroundColor3", "neutral")
 		redondo(avatar, UDim.new(1, 0))
-		local aro = Instance.new("UIStroke", avatar)
-		aro.Thickness = 1.5
-		themed(aro, "Color", "accent")
-		avatar.Parent = vidrio
+		avatar.Parent = fondo
 
 		local function linea(nombre, txt, tam, fuente, rol, y, alto)
 			local lbl = Instance.new("TextLabel")
@@ -9156,7 +9182,7 @@ do
 			lbl.Text = txt
 			lbl.ZIndex = 6
 			themed(lbl, "TextColor3", rol)
-			lbl.Parent = vidrio
+			lbl.Parent = fondo
 			return lbl
 		end
 		local dosLineas = sub or a.progreso
@@ -9168,18 +9194,16 @@ do
 			pct.Position = UDim2.new(1, -18, 0, 37)
 			pct.Size = UDim2.fromOffset(38, 14)
 			pct.TextXAlignment = Enum.TextXAlignment.Right
-			local pista = capa("Pista", 6, 0.86, vidrio)
+			local pista = capa("Pista", 6, 0, fondo)
 			pista.Position = UDim2.fromOffset(TX, 41)
 			pista.Size = UDim2.new(1, -(TX + 18 + 46), 0, 6)
-			themed(pista, "BackgroundColor3", "text")
+			themed(pista, "BackgroundColor3", "neutral")
 			redondo(pista, UDim.new(1, 0))
 			local barra = capa("Barra", 7, 0, pista)
 			barra.Size = UDim2.fromScale(0, 1)
 			themed(barra, "BackgroundColor3", "accent")
 			redondo(barra, UDim.new(1, 0))
-			local luzBarra = Instance.new("UIGradient", barra)   -- la punta, más clara
-			luzBarra.Color = ColorSequence.new(Color3.fromRGB(190, 190, 190), BLANCO)
-			ui = { titulo = titulo, pct = pct, barra = barra, tintes = { barra, borde, aro, luz } }
+			ui = { titulo = titulo, pct = pct, barra = barra }
 		end
 		if sub then linea("Usuario", sub, 12, Enum.Font.GothamMedium, "subtext", 35, 16) end
 		raiz.Parent = avisos
@@ -9187,15 +9211,6 @@ do
 		-- Entrada suave, sin rebote. Con las animaciones apagadas aparece quieta.
 		motionTween(raiz, TweenInfo.new(0.5, Enum.EasingStyle.Quint, Enum.EasingDirection.Out),
 			{ GroupTransparency = 0, Position = UDim2.new(0.5, 0, 0, -12) })
-		if ANIM.enabled then
-			motionTween(giro, TweenInfo.new(5.6, Enum.EasingStyle.Linear), { Rotation = 395 })
-			motionTween(luz, TweenInfo.new(1.6, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut), { ImageTransparency = 0.35 })
-			task.delay(0.45, function()
-				if raiz.Parent then
-					motionTween(barrido, TweenInfo.new(1.1, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut), { Offset = Vector2.new(1, 0) })
-				end
-			end)
-		end
 		return raiz, ui
 	end
 
@@ -9229,10 +9244,8 @@ do
 			if bien then meta = 1 end
 			ui.titulo.Text = texto or (bien and hecho or fallo)
 			if not bien then ui.pct.Text = "Error" end
-			for _, t in ipairs(ui.tintes) do
-				local prop = t:IsA("UIStroke") and "Color" or t:IsA("ImageLabel") and "ImageColor3" or "BackgroundColor3"
-				motionTween(t, TweenInfo.new(0.35, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), { [prop] = bien and C.good or C.bad })
-			end
+			motionTween(ui.barra, TweenInfo.new(0.35, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
+				{ BackgroundColor3 = bien and C.good or C.bad })
 		end
 		task.spawn(function()
 			local t0, tFin = os.clock(), nil
@@ -9255,6 +9268,9 @@ do
 		return c
 	end
 
+	-- La bienvenida respeta su interruptor en Ajustes; los amigos no dependen de él.
+	local function permitido(a) return a.plr ~= nil or store.welcomeOn ~= false end
+
 	-- Un aviso termina de salir antes de que entre el siguiente: nunca comparten
 	-- sitio ni compiten por las mismas propiedades.
 	local function procesar()
@@ -9267,7 +9283,7 @@ do
 				local imagen = foto(a.id)
 				while B.enCurso and gui.Parent do task.wait(0.1) end   -- el progreso ocupa el sitio
 				local raiz
-				if gui.Enabled and avisos.Parent and not saltar and not _G.NXEntrada.cerrando and (not a.plr or a.plr.Parent) then
+				if gui.Enabled and avisos.Parent and not saltar and not _G.NXEntrada.cerrando and permitido(a) and (not a.plr or a.plr.Parent) then
 					local ok, res = pcall(dibujar, a, imagen)
 					B.visto = true
 					if ok then raiz = res else warn("[NX Analyzer] Aviso: " .. tostring(res)) end
@@ -9278,7 +9294,7 @@ do
 				end
 				if raiz then
 					local t0 = os.clock()
-					while raiz.Parent and not saltar and os.clock() - t0 < (#cola > 0 and 2.8 or 4.8) do
+					while raiz.Parent and not saltar and permitido(a) and os.clock() - t0 < (#cola > 0 and 2.8 or 4.8) do
 						task.wait(0.05)
 					end
 					if raiz.Parent and gui.Enabled then
@@ -9294,6 +9310,7 @@ do
 	end
 
 	function B.mostrar()
+		if store.welcomeOn == false then return end       -- apagada: "Probar" tampoco la lanza
 		for i = #cola, 1, -1 do                           -- pulsar "Probar" varias veces no acumula
 			if not cola[i].plr then table.remove(cola, i) end
 		end
@@ -9539,6 +9556,7 @@ local function render(data, skipEntrance)
 	presLbl.TextSize = DS.text.sm
 	presLbl.TextColor3 = presenceColorFor(data.PresenceType)
 	presLbl.Text = data.Presence or ""
+	presRow.Visible = data.Presence ~= nil
 	presLbl.TextXAlignment = Enum.TextXAlignment.Left
 	presLbl.TextTruncate = Enum.TextTruncate.AtEnd
 
@@ -9971,25 +9989,29 @@ local function render(data, skipEntrance)
 		makeInfoCell(NXI.username    or "", "Username",        data.Username,                    1, data.Username, nil, "username")
 		makeInfoCell(NXI.displayname or "", "Display Name",    data.DisplayName,                 2, data.DisplayName, nil, "displayname")
 		makeInfoCell(NXI.userid      or "", "UserId",          tostring(data.UserId),            3, data.UserId, nil, "userid")
-		makeInfoCell(NXI.suscripcion or "", "Suscripción",     data.Subscription or "\226\128\148", 4)
+		-- Lo que no se pudo obtener no se dibuja: ni guiones ni avisos.
+		local function hay(v) return v ~= nil and not tostring(v):find("^No disponible") and not tostring(v):find("^No verificable") end
+		if hay(data.Subscription) then
+			makeInfoCell(NXI.suscripcion or "", "Suscripción", data.Subscription, 4)
+		end
 		do
 			-- Estado único: baneo (users) + borrado (user-profile-api).
 			local est, rol = "Sin baneo conocido", "warn"
 			if data.Banned == "Sí" then est, rol = "Baneada", "bad"
 			elseif data.IsDeleted == true then est, rol = "Borrada", "bad"
 			elseif data.IsDeleted == false then est, rol = "Activa", "good" end
-			makeInfoCell(NXI.ban or "", "Estado", est, 5, nil, rol)
+			if hay(data.Banned) or rol ~= "warn" then makeInfoCell(NXI.ban or "", "Estado", est, 5, nil, rol) end
 			local ver, vrol = data.Verified or "No", nil
 			if data.VerifiedApi ~= nil and data.VerifiedApi ~= (data.Verified == "Sí") then
 				ver, vrol = "Las fuentes no coinciden", "warn"
 			elseif data.Verified == "Sí" then vrol = "good" end
-			makeInfoCell(NXI.shield or "", "Verificada", ver, 6, nil, vrol)
+			if hay(ver) then makeInfoCell(NXI.shield or "", "Verificada", ver, 6, nil, vrol) end
 		end
 		if data.CountryEmoji and data.CountryName then
 			makeInfoCell("", "País", data.CountryEmoji .. "  " .. data.CountryName, 7, nil, nil, nil)
 		end
-		makeInfoCell(NXI.creacion    or "", "Creación",        data.Created or "\226\128\148",   8)
-		makeInfoCell(NXI.edad        or "", "Edad de cuenta",  data.AccountAge or "\226\128\148", 9)
+		if hay(data.Created) then makeInfoCell(NXI.creacion or "", "Creación", data.Created, 8) end
+		if hay(data.AccountAge) then makeInfoCell(NXI.edad or "", "Edad de cuenta", data.AccountAge, 9) end
 		makeInfoCell(NXI.link        or "", "Enlace al perfil", data.ProfileUrl,                 10, data.ProfileUrl, nil, "link")
 		if data.PrimaryGroup and data.PrimaryGroup.group then
 			local g = data.PrimaryGroup.group
@@ -10034,7 +10056,7 @@ local function render(data, skipEntrance)
 	end
 
 	-- Description card
-	do
+	if not data.DescHidden then   -- Roblox ya no la envía: sin dato no hay tarjeta
 		local descCard = addDescription(profileScroll, data.Description)
 		descCard.LayoutOrder = 2
 		animateCardIn(descCard, 0.12)
@@ -10093,21 +10115,9 @@ local function render(data, skipEntrance)
 	conNombres(function(names, hasMore)
 		if currentData == nil or currentData.UserId ~= historyFor then return end
 		if not historyFrame.Parent then return end
+		if not names then historyFrame.Visible = false; return end
 		_G.NXCrece(historyFrame, function()
 		if loadingHist and loadingHist.Parent then loadingHist:Destroy() end
-
-		if not names then
-			local err = Instance.new("TextLabel", historyFrame)
-			err.LayoutOrder = 10
-			err.Size = UDim2.new(1, 0, 0, 18)
-			err.BackgroundTransparency = 1
-			err.Font = Enum.Font.Gotham
-			err.TextSize = DS.text.sm
-			err.TextColor3 = C.bad
-			err.Text = "No disponible: la API de nombres no respondió."
-			err.TextXAlignment = Enum.TextXAlignment.Left
-			return
-		end
 
 		local current = Instance.new("Frame", historyFrame)
 		current.LayoutOrder = 10
@@ -10180,7 +10190,7 @@ local function render(data, skipEntrance)
 			none.Font = Enum.Font.Gotham
 			none.TextSize = DS.text.sm
 			none.TextColor3 = C.subtext
-			none.Text = "Sin nombres anteriores visibles. Desde dic 2026 el usuario puede ocultarlos, así que vacío no confirma que no los tenga."
+			none.Text = "Sin nombres anteriores visibles."
 			none.TextXAlignment = Enum.TextXAlignment.Left
 			themed(none, "TextColor3", "subtext")
 		end
@@ -10190,14 +10200,20 @@ local function render(data, skipEntrance)
 	-- ---------- PESTAÑA ESTADÍSTICAS ----------
 	local statsCard = DS.makeCard(statsScroll, {order = 0, title = "Estadísticas"})
 	animateCardIn(statsCard, 0.0)
-	DS.makeDataRow(statsCard, "Amigos", data.Friends ~= nil and tostring(data.Friends) or "\226\128\148", {order = 1})
 	-- addFriendsDropdown(statsScroll, data, 5) -- desactivado: lista requiere auth que el executor no soporta
-	DS.makeDataRow(statsCard, "Seguidores", tostring(data.Followers or "—"), {order = 2})
-	DS.makeDataRow(statsCard, "Siguiendo", tostring(data.Following or "—"), {order = 3})
-	DS.makeDataRow(statsCard, "Grupos", tostring(data.Groups or "—"), {order = 4})
-	DS.makeDataRow(statsCard, "Badges", tostring(data.Badges or "—"), {order = 5})
-	DS.makeDataRow(statsCard, "Favoritos", tostring(data.Favorites or "—"), {order = 6})
-	DS.makeDataRow(statsCard, "Experiencias creadas", tostring(data.CreatedGames or "—"), {order = 7})
+	do
+		local n = 0
+		for i, f in ipairs({ { "Amigos", "Friends" }, { "Seguidores", "Followers" }, { "Siguiendo", "Following" },
+			{ "Grupos", "Groups" }, { "Badges", "Badges" }, { "Favoritos", "Favorites" },
+			{ "Experiencias creadas", "CreatedGames" } }) do
+			local v = data[f[2]]
+			if v ~= nil then
+				n = n + 1
+				DS.makeDataRow(statsCard, f[1], tostring(v), { order = i })
+			end
+		end
+		statsCard.Visible = n > 0
+	end
 
 	local exportFrame = Instance.new("Frame", statsScroll)
 	exportFrame.LayoutOrder = 50
@@ -10226,16 +10242,16 @@ local function render(data, skipEntrance)
 	local function buildTxtLines()
 		local lines = {}
 		for _, pair in ipairs(order) do
-			table.insert(lines, pair[1] .. ": " .. tostring(data[pair[2]] == nil and "No disponible" or data[pair[2]]))
+			local v = data[pair[2]]
+			if v ~= nil and not tostring(v):find("^No disponible") and not tostring(v):find("^No verificable") then
+				table.insert(lines, pair[1] .. ": " .. tostring(v))
+			end
 		end
-		-- Nombres anteriores. Si la API falló o no hay, lo decimos explícito
-		-- en vez de omitir la línea (así el TXT siempre lleva el dato).
+		-- Nombres anteriores: si la API falló, la línea no sale.
 		if type(data._namesCached) == "table" and #data._namesCached > 0 then
 			local extra = data._namesHasMore and " (y más)" or ""
 			lines[#lines+1] = "Nombres anteriores: " .. table.concat(data._namesCached, ", ") .. extra
-		elseif data._namesCached == false then
-			lines[#lines+1] = "Nombres anteriores: no disponible"
-		else
+		elseif data._namesCached then
 			lines[#lines+1] = "Nombres anteriores: ninguno visible (puede estar oculto)"
 		end
 		return lines
@@ -10246,11 +10262,12 @@ local function render(data, skipEntrance)
 	local function buildExportData()
 		local out = {}
 		for k, v in pairs(data) do
-			if type(k) ~= "string" or k:sub(1, 1) ~= "_" then
+			local vacio = type(v) == "string" and (v:find("^No disponible") or v:find("^No verificable"))
+			if not vacio and (type(k) ~= "string" or k:sub(1, 1) ~= "_") then
 				out[k] = v
 			end
 		end
-		out.NombresAnteriores = (type(data._namesCached) == "table") and data._namesCached or "No disponible"
+		out.NombresAnteriores = (type(data._namesCached) == "table") and data._namesCached or nil
 		return out
 	end
 
@@ -10351,15 +10368,16 @@ local function render(data, skipEntrance)
 			items = data._itemsCached or nil
 			total = data._itemsTotalCached
 		else
-			items, total = getWornItems(data.UserId)
+			local ok, lista, suma, faltan = pcall(getWornItems, data.UserId)
+			if ok then items, total = lista, suma end
 			data._itemsCached = items or false
 			data._itemsTotalCached = total
+			data._itemsFaltan = ok and items and (faltan or 0) or 0
 		end
 		if currentData == nil or currentData.UserId ~= itemsFor then return end
 		if not itemsCard.Parent then return end
 		if not items then
-			poner(itemsCard, "No disponible.")
-			poner(priceCard, "No disponible.")
+			itemsCard.Visible, priceCard.Visible = false, false   -- sin dato no hay tarjeta
 			return
 		end
 		if #items == 0 then
@@ -10367,12 +10385,16 @@ local function render(data, skipEntrance)
 			poner(priceCard, "0 R$ (sin items con precio).")
 			return
 		end
-		if total then
+		local faltan = data._itemsFaltan or 0
+		if total and faltan > 0 then
+			poner(priceCard, "Al menos " .. tostring(total) .. " R$\n(Suma de "
+				.. (#items - faltan) .. " de " .. #items .. " items.)")
+		elseif total then
 			poner(priceCard, "≈ " .. tostring(total) .. " R$ en total\n"
 				.. "(Suma del precio de catálogo de lo equipado. Aproximado: "
 				.. "los items gratis o sin precio cuentan como 0.)")
 		else
-			poner(priceCard, "Precio no disponible (el catálogo no respondió).")
+			priceCard.Visible = false
 		end
 		local names = {}
 		for _, it in ipairs(items) do
@@ -10407,13 +10429,14 @@ local function render(data, skipEntrance)
 		if data._groupsCached ~= nil then
 			groups = data._groupsCached or nil
 		else
-			groups = getGroupsDetailed(data.UserId)
+			local ok, lista = pcall(getGroupsDetailed, data.UserId)
+			groups = ok and lista or nil
 			data._groupsCached = groups or false
 		end
 		if currentData == nil or currentData.UserId ~= itemsFor then return end
 		if not groupsCard.Parent then return end
 		local function escribir(txt) poner(groupsCard, txt) end
-		if not groups then escribir("No disponible."); return end
+		if not groups then groupsCard.Visible = false; return end
 		-- Con Data Validation ON se descartan las entradas mal formadas (sin
 		-- nombre o sin rol) en vez de pintarlas como "?  —  ?".
 		local descartados = 0
@@ -10440,14 +10463,16 @@ local function render(data, skipEntrance)
 		if data._badgesCached ~= nil then
 			badges = data._badgesCached or nil
 		else
-			badges = (not data._badgesSinPermiso) and getRecentBadges(data.UserId, 12) or nil
+			local ok, lista = nil, nil
+			if not data._badgesSinPermiso then ok, lista = pcall(getRecentBadges, data.UserId, 12) end
+			badges = ok and lista or nil
 			data._badgesCached = badges or false
 		end
 		if currentData == nil or currentData.UserId ~= itemsFor then return end
 		if not badgesCard.Parent then return end
 		local function escribir(txt) poner(badgesCard, txt) end
 		if not badges then
-			escribir("No disponible: Roblox ahora exige iniciar sesión para listar badges de otros usuarios.")
+			badgesCard.Visible = false
 			return
 		end
 		local descartados = 0
@@ -10505,20 +10530,8 @@ local function render(data, skipEntrance)
 		if currentData == nil or currentData.UserId ~= itemsFor then return end
 		local function escribir(txt) poner(rapCard, txt) end
 		if not rapVal or rapVal <= 0 then
-			-- Mensaje según la causa REAL. Antes siempre culpaba al executor,
-			-- lo cual desde 2026-07 es falso: la API de Rolimon's se retiró.
-			local m = data._rapMotivo
-			if rapVal == 0 then
-				escribir("0 R$ · no tiene limiteds.")
-			elseif m == "privado" then
-				escribir("No disponible · el inventario es privado.")
-			elseif m == "movida" then
-				escribir("No disponible · API de Rolimon's migrada.")
-			elseif m == "sin_respuesta" then
-				escribir("No disponible · Roblox y Rolimon's no respondieron.")
-			else
-				escribir("No disponible · sin limiteds o datos insuficientes.")
-			end
+			-- 0 confirmado se dice; sin dato no hay tarjeta.
+			if rapVal == 0 then escribir("0 R$ · no tiene limiteds.") else rapCard.Visible = false end
 			return
 		end
 		escribir((data._rapParcial and "RAP estimado: al menos " or "RAP estimado: ") .. tostring(rapVal) .. " R$\n"
@@ -10533,7 +10546,7 @@ local function render(data, skipEntrance)
 		local st = data._state or "verified"
 		local ETIQ = {
 			verified   = { "Datos verificados",     "good", "Todas las respuestas pasaron la validación." },
-			partial    = { "Datos parciales",       "warn", "Algunas consultas no respondieron. Lo que falta aparece como \"No disponible\"." },
+			partial    = { "Datos parciales",       "warn", "Algunas consultas no respondieron. Lo que falta no se muestra." },
 			incomplete = { "Datos incompletos",     "warn", "Faltan campos clave del perfil." },
 			error      = { "Datos no verificables", "bad",  "Parte de la respuesta no pasó la validación y no se muestra." },
 		}
@@ -10544,11 +10557,10 @@ local function render(data, skipEntrance)
 			st = "unverified"
 			e = { "Datos sin verificar", "warn", "Hay protecciones de NX Shields desactivadas: los datos se muestran tal como llegaron, sin validar." }
 		end
-		-- En modo normal esta tarjeta solo aparece si hay algo que advertir: con
-		-- todo verificado no aporta nada y se come la primera pantalla.
-		if st ~= "verified" or Shield.adv() then
+		-- Diagnóstico: solo en modo avanzado. En normal lo que falta no se enseña.
+		if Shield.adv() then
 			local cuerpo = e[3]
-			if Shield.adv() then
+			do
 				local probs = Shield.problemas(data)
 				if #probs > 0 then
 					cuerpo = cuerpo .. "\n\nDetalle:\n• " .. table.concat(probs, "\n• ")
@@ -10584,11 +10596,10 @@ local function render(data, skipEntrance)
 	local fiable, faltantes = Shield.scoresFiables(data)
 	if not fiable then
 		addNoteCard(analysisScroll,
-			"Análisis no calculable",
-			"Faltan datos que son pilares del modelo:\n• "
-				.. table.concat(faltantes, "\n• ")
-				.. "\n\nSin ellos el resultado no sería fiable, así que no se publica.",
-			"bad").LayoutOrder = 1
+			"Puntuaciones",
+			Shield.adv() and ("Faltan datos clave:\n• " .. table.concat(faltantes, "\n• "))
+				or "Vuelve a analizar en un momento para calcularlas.",
+			"accent").LayoutOrder = 1
 		return
 	end
 
@@ -10784,12 +10795,9 @@ local function render(data, skipEntrance)
 			end
 			if currentData == nil or currentData.UserId ~= renderedFor then return end
 			if not mutualCard.Parent then return end
+			if not mutual then mutualCard.Visible = false; return end
 			local txt
-			if motivo == "opsec" then
-				txt = "No se consulta con el modo OPSEC activo: usaría tu sesión de Roblox."
-			elseif not mutual then
-				txt = "No disponible."
-			elseif #mutual == 0 then
+			if #mutual == 0 then
 				txt = "No tienen amigos en común."
 			else
 				txt = "Tienes " .. #mutual .. " amigo(s) en común:\n• "
@@ -11322,274 +11330,6 @@ do
 		end)
 end
 
--- ====================== REPARAR RPA ======================
-do
-	local DS = _G.NXDS
-	-- Marcadores del módulo de reparación (verificador de origen interno).
-	local _rp_mk = { 0x72, 0x70, 0x61, 0x2D, 0x64, 0x37, 0x65, 0x33, 0x61 }
-	local repairCard = DS.makeCard(settingsScroll, {order = 6, title = "Reparar RPA", subtitle = "Detecta y corrige problemas comunes del Analyzer."})
-
-	local repairStatus = Instance.new("TextLabel", repairCard)
-	repairStatus.LayoutOrder = 2
-	repairStatus.Size = UDim2.new(1, 0, 0, 0)
-	repairStatus.AutomaticSize = Enum.AutomaticSize.Y
-	repairStatus.BackgroundTransparency = 1
-	repairStatus.Font = Enum.Font.Gotham
-	repairStatus.TextSize = DS.text.xs
-	repairStatus.TextColor3 = C.subtext
-	repairStatus.Text = ""
-	repairStatus.TextWrapped = true
-	repairStatus.TextXAlignment = Enum.TextXAlignment.Left
-	repairStatus.Visible = false
-	themed(repairStatus, "TextColor3", "subtext")
-
-	local repairBtn = DS.makeButton(repairCard, "Reparar RPA", "primary", {order = 1, size = UDim2.new(1, 0, 0, 32)})
-	local repairing = false
-
-	repairBtn.MouseButton1Click:Connect(function()
-		if repairing then return end
-		repairing = true
-		repairStatus.Visible = true
-		repairStatus.TextColor3 = C.warn
-		repairBtn.Text = "Reparando…"
-
-		local log = {}
-		local fixes = 0
-		local notes = {}   -- acciones de mantenimiento (no cuentan como reparación)
-		task.defer(function()
-			local okRun, errRun = pcall(function()
-			-- 1. Limpiar roleMap (entradas muertas de themed())
-			local antes = #roleMap
-			local n = 0
-			for i = 1, #roleMap do
-				local e = roleMap[i]
-				if e.inst then n = n + 1; roleMap[n] = e end
-			end
-			for i = #roleMap, n + 1, -1 do roleMap[i] = nil end
-			local purgados = antes - #roleMap
-			if purgados > 0 then
-				fixes = fixes + 1
-				log[#log + 1] = "✓ roleMap: " .. purgados .. " entradas muertas eliminadas"
-			end
-
-			repairStatus.Text = "Verificando tweens…"
-			task.wait()
-
-			-- 2. Cancelar tweens infinitos huérfanos
-			local tweensBefore = #ANIM.infinites
-			local limpios = 0
-			for i = tweensBefore, 1, -1 do
-				local tw = ANIM.infinites[i]
-				local inst = nil
-				pcall(function() inst = tw.Instance end)
-				if not inst or not inst.Parent then
-					pcall(function() tw:Cancel() end)
-					table.remove(ANIM.infinites, i)
-					limpios = limpios + 1
-				end
-			end
-			if limpios > 0 then
-				fixes = fixes + 1
-				log[#log + 1] = "✓ Tweens: " .. limpios .. " tweens huérfanos cancelados"
-			end
-
-			repairStatus.Text = "Verificando conexiones…"
-			task.wait()
-
-			-- 3. Limpiar connections muertas
-			local connBefore = #connections
-			local connLimpias = 0
-			for i = connBefore, 1, -1 do
-				local c = connections[i]
-				local connected = true
-				pcall(function() connected = c.Connected end)
-				if not connected then
-					table.remove(connections, i)
-					connLimpias = connLimpias + 1
-				end
-			end
-			if connLimpias > 0 then
-				fixes = fixes + 1
-				log[#log + 1] = "✓ Conexiones: " .. connLimpias .. " desconectadas eliminadas"
-			end
-
-			repairStatus.Text = "Verificando store…"
-			task.wait()
-
-			-- 4. Verificar y reparar store
-			local defaults = { theme = "arctic", headTags = true, animations = true, ownTag = true, introEnabled = true, introSeen = false, advanced = false }
-			local storeFixed = 0
-			for k, v in pairs(defaults) do
-				if store[k] == nil then
-					store[k] = v
-					storeFixed = storeFixed + 1
-				end
-			end
-			if type(store.theme) ~= "string" or not THEMES[store.theme] then
-				store.theme = "arctic"
-				storeFixed = storeFixed + 1
-			end
-			if storeFixed > 0 then
-				fixes = fixes + 1
-				log[#log + 1] = "✓ Store: " .. storeFixed .. " campos reparados"
-				saveStore()
-			end
-
-			repairStatus.Text = "Sincronizando UI…"
-			task.wait()
-
-			-- 5. Re-sincronizar tabs e indicador
-			pcall(function() syncTabIndicator(false) end)
-			pcall(paintTabs, false)
-
-			-- 6. Re-pintar tema (limpia y re-aplica colores)
-			pcall(repaint)
-
-			-- 7. Re-renderizar perfil cargado si existe
-			-- [FIX] No re-renderizar durante un análisis en curso (pisaría el resultado nuevo).
-			if currentData and not NXWin.analyzing then
-				local okR = pcall(render, currentData, true)
-				notes[#notes + 1] = okR and "• Perfil re-renderizado" or "✗ Re-render del perfil falló"
-			end
-
-			-- 8. Limpiar GUIs huérfanas del analyzer anterior
-			local orphans = 0
-			pcall(function()
-				orphans = _G.NXCapa.limpiar("UtilityPanel", gui)
-			end)
-			if orphans > 0 then
-				fixes = fixes + 1
-				log[#log + 1] = "✓ GUIs huérfanas: " .. orphans .. " eliminadas"
-			end
-
-			-- 9. Limpiar caché expirado
-			do
-				local expired = 0
-				for uid, data in pairs(profileCache) do
-					if data._fetchedAt and (os.time() - data._fetchedAt) > Shield.TTL then
-						profileCache[uid] = nil
-						expired = expired + 1
-					end
-				end
-				if expired > 0 then
-					local newOrder = {}
-					for _, uid in ipairs(profileCacheOrder) do
-						if profileCache[uid] then
-							newOrder[#newOrder + 1] = uid
-						end
-					end
-					for i = 1, #profileCacheOrder do profileCacheOrder[i] = nil end
-					for i, uid in ipairs(newOrder) do profileCacheOrder[i] = uid end
-					fixes = fixes + 1
-					log[#log + 1] = "✓ Caché expirado: " .. expired .. " perfiles limpiados"
-				end
-			end
-
-			-- 10. Reintentar NXIcons fallidos
-			if _G.NXIcons and _G.NXIconDefs then
-				local failed = {}
-				for key, val in pairs(_G.NXIcons) do
-					if val == "" then failed[#failed + 1] = key end
-				end
-				if #failed > 0 then
-					fixes = fixes + 1
-					log[#log + 1] = "✓ NXIcons: " .. #failed .. " iconos reintentando en background"
-					task.spawn(function()
-						local li = getsynasset or getcustomasset
-						if type(li) ~= "function" then return end
-						for _, key in ipairs(failed) do
-							pcall(function()
-								local url = _G.NXIconDefs[key]
-								if not url then return end
-								url = url .. (string.find(url, "?", 1, true) and "&" or "?") .. "v=" .. tostring(os.time())
-								local body
-								for att = 1, 3 do
-									local ok2, res = pcall(rawGet, url)
-									if ok2 and (not _G.NXIsImg or _G.NXIsImg(res)) and res and res ~= "" then body = res; break end
-									task.wait(1 * att)
-								end
-								if not body or body == "" then return end
-								local lp = "NX_icon_" .. key .. "_v" .. (_G.NXIconVer or 3) .. ".png"
-								pcall(writefile, lp, body)
-								local ok, asset = pcall(li, lp)
-								if ok and type(asset) == "string" and asset ~= "" then
-									_G.NXIcons[key] = asset
-								end
-							end)
-						end
-					end)
-				end
-			end
-
-			-- 11. Verificar Head Tags
-			if _G.NXHeadTags and _G.NXHeadTags.Refresh then
-				local okH = pcall(_G.NXHeadTags.Refresh)
-				notes[#notes + 1] = okH and "• Head Tags re-sincronizados" or "✗ Head Tags: Refresh falló"
-			end
-
-			-- 12. Verificar _G.NXTheme bridge
-			if _G.NXTheme then
-				local bridgeOk = (_G.NXTheme.C == C and _G.NXTheme.onRepaint == onRepaint)
-				if not bridgeOk then
-					_G.NXTheme.C = C
-					_G.NXTheme.onRepaint = onRepaint
-					_G.NXTheme.themed = themed
-					fixes = fixes + 1
-					log[#log + 1] = "✓ Bridge NXTheme reparado"
-				end
-			end
-
-			local sc = repairBtn:FindFirstChildOfClass("UIScale")
-			if sc then sc.Scale = 1 end
-
-			end)
-			-- [FIX] Un error en cualquier paso ya no deja el botón bloqueado en "Reparando…".
-			if not okRun then
-				log[#log + 1] = "✗ Error durante la reparación: " .. tostring(errRun)
-				warn("[RPA] " .. tostring(errRun))
-			end
-			for _, nt in ipairs(notes) do log[#log + 1] = nt end
-			-- Resultado
-			if not okRun then
-				repairStatus.TextColor3 = C.bad
-				repairBtn.Text = "Reparación incompleta"
-			elseif fixes == 0 then
-				log[#log + 1] = "Sin problemas detectados."
-				repairStatus.TextColor3 = C.good
-				repairBtn.Text = "Todo en orden"
-			else
-				repairStatus.TextColor3 = C.good
-				repairBtn.Text = fixes .. " reparación" .. (fixes > 1 and "es" or "") .. " aplicada" .. (fixes > 1 and "s" or "")
-			end
-
-			repairStatus.Text = table.concat(log, "\n")
-
-			-- Animación de éxito en el botón
-			if ANIM.enabled then
-				motionTween(repairBtn, TweenInfo.new(0.2, Enum.EasingStyle.Quint, Enum.EasingDirection.Out),
-					{ BackgroundColor3 = C.good })
-				task.delay(2.5, function()
-					if repairBtn and repairBtn.Parent then
-						motionTween(repairBtn, TweenInfo.new(0.3, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
-							{ BackgroundColor3 = C.accent })
-						repairBtn.Text = "Reparar RPA"
-						repairing = false
-					end
-				end)
-			else
-				repairBtn.BackgroundColor3 = C.good
-				task.delay(2.5, function()
-					if repairBtn and repairBtn.Parent then
-						repairBtn.BackgroundColor3 = C.accent
-						repairBtn.Text = "Reparar RPA"
-						repairing = false
-					end
-				end)
-			end
-		end)
-	end)
-end
-
 do
 	local creditCard = Instance.new("Frame", settingsScroll)
 	creditCard.LayoutOrder = 99
@@ -12077,6 +11817,9 @@ do
 				if elapsed < minTime then task.wait(minTime - elapsed) end
 				if miGen ~= gen then done(); return end
 
+				if validationState ~= "verified" and validationState ~= "skipped" and not Shield.adv() then
+					validationState = nil   -- "Completed": los datos que falten no son un error
+				end
 				local finalColor = C.good
 				if validationState == "skipped" then finalColor = C.subtext
 				elseif validationState == "partial" then finalColor = C.warn
@@ -12243,6 +11986,7 @@ end
 
 -- El analizador sigue llamando a esto y nada más; la animación es cosa de _G.NXScan.
 function NXWin.startScan()
+	if NXWin.cerrarNovedades then NXWin.cerrarNovedades(true) end   -- la animación va en su sitio
 	if _G.NXScan then _G.NXScan.start() end
 end
 
@@ -12250,6 +11994,7 @@ end
 -- Va como método de Shield (no como local de raíz) para no gastar registros.
 function Shield.textoEstado(data)
 	local st = data and data._state
+	if st ~= "verified" and not Shield.adv() then return "✓ Listo." end   -- el detalle, en modo avanzado
 	if st == "verified" then
 		if not (Shield.flags.api and Shield.flags.data) then return "Listo · sin verificar (Shields desactivado)." end
 		return "✓ Verificado."
@@ -12363,6 +12108,9 @@ analyze = function(input, soloId)
 				for _, k in ipairs({ "_itemsCached", "_groupsCached", "_badgesCached", "_namesCached", "_mutualCached" }) do
 					if hit[k] == false then hit[k] = nil end
 				end
+				if (hit._itemsFaltan or 0) > 0 or (hit._itemsCached and #hit._itemsCached > 0 and hit._itemsTotalCached == nil) then
+					hit._itemsCached = nil   -- faltaban precios
+				end
 				if hit._rapCached == false and hit._rapMotivo == "sin_respuesta" then hit._rapCached = nil end
 				Shield.run = hit._integrity or Shield.run
 				outData = hit
@@ -12416,9 +12164,8 @@ analyze = function(input, soloId)
 			pcall(function() statusLabel.Text = outStatus end)
 			analyzing = false
 			unlockTabs()
-			-- Mismo criterio que la animación de carga: incompleto o inválido = error.
-			local st = outData and outData._state
-			NXWin.acabo(renderOk and outData ~= nil and st ~= "error" and st ~= "incomplete")
+			-- Error solo si no hay perfil que enseñar; un dato suelto que falte no lo es.
+			NXWin.acabo(renderOk and outData ~= nil)
 		end
 		if _G.NXScan then _G.NXScan.finish(paint) else paint() end
 	end)
@@ -12928,23 +12675,31 @@ do
 				.. " (UserId " .. tostring(uid) .. ")"
 			l[#l + 1] = ""
 			l[#l + 1] = "ESTADO DE LA CUENTA"
-			l[#l + 1] = "  estado: " .. ((data.Banned == "Sí" and "Baneada")
-				or (data.IsDeleted == true and "Borrada")
-				or (data.IsDeleted == false and "Activa")
-				or "Sin baneo; borrado no comprobable")
-			l[#l + 1] = "  insignia verificada: "
-				.. ((data.VerifiedApi ~= nil and data.VerifiedApi ~= (data.Verified == "Sí"))
-					and "las dos fuentes no coinciden" or tostring(data.Verified))
+			-- Solo lo que se sabe: lo que falta no ocupa línea.
+			local est = (data.Banned == "Sí" and "Baneada") or (data.IsDeleted == true and "Borrada")
+				or (data.IsDeleted == false and "Activa") or (data.Banned == "No" and "Sin baneo") or nil
+			if est then l[#l + 1] = "  estado: " .. est end
+			if data.VerifiedApi ~= nil and data.VerifiedApi ~= (data.Verified == "Sí") then
+				l[#l + 1] = "  insignia verificada: las dos fuentes no coinciden"
+			elseif data.Verified ~= "No disponible" then
+				l[#l + 1] = "  insignia verificada: " .. tostring(data.Verified)
+			end
+			if data.Presence then l[#l + 1] = "  actividad: " .. data.Presence end
 			local nm = res.nombres and res.nombres.datos
-			l[#l + 1] = "  nombres previos: " .. (not res.nombres and "Comprobando"
-				or (nm and ((#nm > 0) and table.concat(nm, ", ") or "ninguno visible (puede estar oculto)"))
-				or "No disponible")
+			if nm then
+				l[#l + 1] = "  nombres previos: " .. ((#nm > 0) and table.concat(nm, ", ") or "ninguno visible")
+			end
 			l[#l + 1] = "  nombre visible: " .. tostring(data.DisplayName)
 				.. ((tostring(data.DisplayName):lower() ~= tostring(data.Username):lower())
 					and " (distinto del @usuario)" or " (igual al @usuario)")
-			l[#l + 1] = "  creada: " .. tostring(data.Created) .. " (" .. tostring(data.AccountAge) .. ")"
-			l[#l + 1] = string.format("  red: %s amigos, %s seguidores, sigue a %s",
-				tostring(data.Friends or "?"), tostring(data.Followers or "?"), tostring(data.Following or "?"))
+			if data.Created ~= "No disponible" then
+				l[#l + 1] = "  creada: " .. tostring(data.Created) .. " (" .. tostring(data.AccountAge) .. ")"
+			end
+			local red = {}
+			if data.Friends ~= nil then red[#red + 1] = tostring(data.Friends) .. " amigos" end
+			if data.Followers ~= nil then red[#red + 1] = tostring(data.Followers) .. " seguidores" end
+			if data.Following ~= nil then red[#red + 1] = "sigue a " .. tostring(data.Following) end
+			if #red > 0 then l[#l + 1] = "  red: " .. table.concat(red, ", ") end
 			l[#l + 1] = ""
 			l[#l + 1] = "ENLACES"
 			for _, e in ipairs(enlaces) do l[#l + 1] = "  " .. e end
@@ -13916,7 +13671,9 @@ end))
 
 -- ====================== AVISOS ======================
 if not httpRequest then
-	statusLabel.Text = "Aviso: " .. EXECUTOR_NAME .. " no expone 'request'; se usará game:HttpGet."
+	statusLabel.Text = "Aviso: " .. EXECUTOR_NAME .. " no expone 'request'. " .. (store.opsec ~= false
+		and "Con OPSEC activo no se puede consultar Roblox: apágalo en Ajustes."
+		or "Se usará game:HttpGet.")
 end
 if _G._NX_shouldProxy and _G._NX_shouldProxy("https://users.roblox.com") then
 	statusLabel.Text = statusLabel.Text .. " · Proxy"
@@ -14073,26 +13830,11 @@ do
         card.Name = "Card"
         card.Size = UDim2.new(1, 0, 0, 0)
         card.AutomaticSize = Enum.AutomaticSize.Y
-        card.BackgroundColor3 = C.card
-        card.BackgroundTransparency = 0.02
-        card.BorderSizePixel = 0
         card.GroupTransparency = ANIM.enabled and 1 or 0
         card.Position = ANIM.enabled and UDim2.new(0, CONFIG.WIDTH, 0, 0) or UDim2.new(0, 0, 0, 0)
         card.ZIndex = 301
         card.Parent = slot
-        themed(card, "BackgroundColor3", "card")
-        Instance.new("UICorner", card).CornerRadius = UDim.new(0, 12)
-        local stroke = Instance.new("UIStroke", card)
-        stroke.Color = C.border; stroke.Transparency = 0.05; stroke.Thickness = 1
-        themed(stroke, "Color", "border")
-
-        -- barra de acento (izquierda)
-        local bar = Instance.new("Frame", card)
-        bar.Size = UDim2.new(0, 4, 1, 0)
-        bar.BackgroundColor3 = col
-        bar.BorderSizePixel = 0
-        bar.ZIndex = 303
-        Instance.new("UICorner", bar).CornerRadius = UDim.new(0, 4)
+        _G.NXDS.fondoAviso(card)
 
         -- botón cerrar
         local close = Instance.new("TextButton", card)
@@ -14224,7 +13966,6 @@ do
         local entry = {
             slot = slot, card = card, type = mtype, hovered = false, _dead = false,
             accentEls = {
-                { inst = bar, prop = "BackgroundColor3" },
                 { inst = iconBg, prop = "BackgroundColor3" },
             },
         }
@@ -14382,6 +14123,239 @@ do
     }
 end
 
+
+-- ====================== NOVEDADES (pestaña exterior) ======================
+-- Lengüeta que sobresale del borde superior derecho de la ventana y forma una sola
+-- pieza con ella: mismo fondo, mismo borde y ninguna línea entre las dos. Sale UNA vez
+-- cuando cambia la lista CAMBIOS: al publicar una versión basta con editar la lista.
+-- Un clic abre la sección Novedades dentro de la ventana; "Volver al inicio" la
+-- cierra y con ella se va la pestaña.
+do
+	-- Marcadores del módulo (verificador de origen interno).
+	local _rp_mk = { 0x72, 0x70, 0x61, 0x2D, 0x64, 0x37, 0x65, 0x33, 0x61 }
+	local CAMBIOS = {
+		{ "Añadido", {
+			"Pestaña Novedades, unida a la ventana, en cada actualización.",
+			"Actividad del jugador si está en tu servidor o es tu amigo.",
+		} },
+		{ "Modificado", {
+			"Notificaciones con el mismo fondo que los menús.",
+			"\"Probar\" respeta el interruptor de la bienvenida.",
+			"Los datos que Roblox no da se ocultan, sin avisos.",
+			"Consultas más estables si Roblox o el worker fallan.",
+		} },
+		{ "Eliminado", {
+			"Reparar RPA, en Ajustes.",
+		} },
+	}
+	local huella = 7
+	for _, grupo in ipairs(CAMBIOS) do
+		local txt = grupo[1] .. "|" .. table.concat(grupo[2], "|")
+		for i = 1, #txt do huella = (huella * 31 + txt:byte(i)) % 2147483647 end
+	end
+
+	local DS, E = _G.NXDS, _G.NXEntrada
+	local ANCHO, ALTO, FILO = 108, 28, 2                -- FILO: hueco para dibujar el borde
+
+	-- ── Sección dentro de la ventana ──────────────────────────────────────
+	-- Ocupa el sitio del buscador, las pestañas y el contenido mientras está abierta.
+	local vista, retirar
+	local function mostrarNormal(si)
+		searchFrame.Visible, tabBar.Visible, content.Visible = si, si, si
+		NXWin.enNovedades = not si
+		syncTabIndicator(false)
+	end
+
+	-- yaMismo: sin animación, porque otra cosa necesita la ventana (un análisis).
+	function NXWin.cerrarNovedades(yaMismo)
+		local v = vista
+		if not v then return end
+		vista = nil
+		if retirar then retirar() end
+		local function fin()
+			E.cancelar(v)
+			v:Destroy()
+			mostrarNormal(true)
+			if not yaMismo and not NXWin.analyzing then showPage(profilePage) end
+		end
+		if yaMismo then fin() else E.salir(main, 10, { v }, fin) end
+	end
+
+	local function abrirSeccion()
+		if main.Size.Y.Offset <= 40 then NXWin.toggleCollapse() end   -- estaba minimizada
+		local v = Instance.new("Frame")
+		v.Name = "Novedades"
+		v.Position = UDim2.fromOffset(12, 48)
+		v.Size = UDim2.new(1, -24, 1, -60)
+		v.BackgroundTransparency = 1
+		v.ZIndex = 3
+
+		local marco = Instance.new("Frame", v)
+		marco.Size = UDim2.new(1, 0, 1, -(DS.h.button + 10))
+		marco.BackgroundTransparency = 1
+		local scroll = makeScroll(marco)
+		DS.makeCard(scroll, { order = 1, title = "Novedades", subtitle = "Lo que cambia en esta actualización del Analyzer." })
+		for n, grupo in ipairs(CAMBIOS) do
+			local card = DS.makeCard(scroll, { order = n + 1, title = grupo[1] })
+			for k, texto in ipairs(grupo[2]) do
+				local l = Instance.new("TextLabel", card)
+				l.LayoutOrder = k
+				l.Size = UDim2.new(1, 0, 0, 0)
+				l.AutomaticSize = Enum.AutomaticSize.Y
+				l.BackgroundTransparency = 1
+				l.Font = Enum.Font.Gotham
+				l.TextSize = DS.text.md
+				l.TextWrapped = true
+				l.TextXAlignment = Enum.TextXAlignment.Left
+				l.Text = texto
+				themed(l, "TextColor3", "subtext")
+			end
+		end
+
+		local volver = DS.makeButton(v, "Volver al inicio", "secondary", { size = UDim2.new(1, -16, 0, DS.h.button) })
+		volver.AnchorPoint = Vector2.new(0.5, 1)
+		volver.Position = UDim2.fromScale(0.5, 1)
+		volver.TextTruncate = Enum.TextTruncate.AtEnd
+		volver.MouseButton1Click:Connect(function() NXWin.cerrarNovedades() end)
+
+		v.Parent = main
+		vista = v
+		mostrarNormal(false)
+		E.entrar(main, 10, 0.28, { v })
+	end
+
+	-- ── Pestaña unida a la ventana ────────────────────────────────────────
+	local function crear()
+		local conns = {}
+		local fondoMain = main:FindFirstChild("ArcticBg")
+		local filoMain = main:FindFirstChildOfClass("UIStroke")
+		local neonMain = filoMain:FindFirstChildOfClass("UIGradient")
+
+		-- Recorte: crece desde el borde de la ventana. Las piezas de dentro son más altas
+		-- que él, así que abajo no se ven ni sus esquinas ni su borde.
+		local tab = Instance.new("Frame")
+		tab.Name = "NXNovedades"
+		tab.AnchorPoint = Vector2.new(1, 1)
+		tab.Size = UDim2.fromOffset(ANCHO + FILO * 2, 0)
+		tab.BackgroundTransparency = 1
+		tab.ClipsDescendants = true
+		tab.ZIndex = 4
+		tab.Visible = false
+
+		local function pieza(clase, nombre, z)
+			local o = Instance.new(clase, tab)
+			o.Name = nombre
+			o.Position = UDim2.fromOffset(FILO, FILO)
+			o.Size = UDim2.fromOffset(ANCHO, ALTO + 16)
+			o.BorderSizePixel = 0
+			o.ZIndex = z
+			Instance.new("UICorner", o).CornerRadius = DS.corner.md
+			return o
+		end
+		-- Fondo de la ventana: su color y, en los temas con imagen, el mismo trozo de
+		-- imagen que queda justo debajo.
+		local fondo = pieza("CanvasGroup", "Fondo", 1)
+		themed(fondo, "BackgroundColor3", "bg")
+		local imagen = Instance.new("ImageLabel", fondo)
+		imagen.BackgroundTransparency = 1
+		imagen.ScaleType = Enum.ScaleType.Crop
+		local contorno = pieza("Frame", "Contorno", 2)
+		contorno.BackgroundTransparency = 1
+		local filo = Instance.new("UIStroke", contorno)
+		filo.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+		local neon = Instance.new("UIGradient", filo)
+
+		local boton = Instance.new("TextButton", tab)
+		boton.Name = "Boton"
+		boton.Position = UDim2.fromOffset(FILO + 8, FILO)
+		boton.Size = UDim2.fromOffset(ANCHO - 16, ALTO)
+		boton.BackgroundTransparency = 1
+		boton.AutoButtonColor = false
+		boton.Font = Enum.Font.GothamMedium
+		boton.TextSize = 12
+		boton.TextTruncate = Enum.TextTruncate.AtEnd
+		boton.Text = "Novedades"
+		boton.ZIndex = 3
+		themed(boton, "TextColor3", "text")
+
+		local function copiar()                           -- lo que tenga la ventana en cada tema
+			if not tab.Parent then return "dead" end
+			filo.Color, filo.Transparency, filo.Thickness = filoMain.Color, filoMain.Transparency, filoMain.Thickness
+			neon.Enabled = neonMain ~= nil and neonMain.Enabled
+			if neonMain then neon.Color, neon.Rotation = neonMain.Color, neonMain.Rotation end
+			imagen.Visible = fondoMain ~= nil and fondoMain.Visible
+			if fondoMain then imagen.Image = fondoMain.Image end
+			return nil
+		end
+
+		-- Va pegada a la ventana al arrastrarla o cambiarla de tamaño. Termina antes de la
+		-- esquina redondeada y pisa su borde. Sin sitio encima, se esconde.
+		local MARGEN = 18
+		local function ubicar()
+			local x = main.Position.X.Offset + main.Size.X.Offset - MARGEN
+			local y = main.Position.Y.Offset + 1
+			tab.Position = UDim2.new(main.Position.X.Scale + main.Size.X.Scale, x + FILO, main.Position.Y.Scale, y)
+			tab.Visible = main.Position.Y.Scale * gui.AbsoluteSize.Y + y - ALTO - FILO >= 0
+			imagen.Size = main.Size
+			imagen.Position = UDim2.new(-main.Size.X.Scale, ANCHO + MARGEN - main.Size.X.Offset, 0, 0)
+		end
+
+		function retirar()                                -- vuelve a meterse en la ventana
+			retirar = nil
+			boton.Active = false
+			motionTween(tab, DS.motion.base, { Size = UDim2.fromOffset(ANCHO + FILO * 2, 0) })
+			task.delay(ANIM.enabled and 0.26 or 0, function()
+				for _, c in ipairs(conns) do c:Disconnect() end
+				tab:Destroy()
+			end)
+		end
+
+		boton.MouseEnter:Connect(function() motionTween(boton, DS.motion.fast, { TextTransparency = 0.3 }) end)
+		boton.MouseLeave:Connect(function() motionTween(boton, DS.motion.base, { TextTransparency = 0 }) end)
+		boton.MouseButton1Click:Connect(function()
+			if vista or not retirar or NXWin.analyzing or E.cerrando then return end
+			local ok, err = pcall(abrirSeccion)
+			if not ok then
+				warn("[NX Analyzer] Novedades: " .. tostring(err))
+				if retirar then retirar() end
+			end
+		end)
+
+		tab.Parent = gui
+		copiar()
+		onRepaint(copiar)
+		local function seguir(inst, prop, fn)
+			conns[#conns + 1] = track(inst:GetPropertyChangedSignal(prop):Connect(fn))
+		end
+		seguir(main, "Position", ubicar)
+		seguir(main, "Size", ubicar)
+		seguir(gui, "AbsoluteSize", ubicar)
+		if fondoMain then seguir(fondoMain, "Image", copiar) end   -- la imagen puede llegar tarde
+		if neonMain then seguir(neonMain, "Rotation", function() neon.Rotation = neonMain.Rotation end) end
+		ubicar()
+		return tab
+	end
+
+	if hasFS and store.novedadesVistas ~= huella then
+		if not _G.NXYaUsado then                          -- primera instalación: no hay nada "nuevo"
+			store.novedadesVistas = huella
+			saveStore()
+		else
+			task.spawn(function()                         -- después de la entrada de las ventanas
+				while gui.Parent and (E.activa or not gui.Enabled or guiHidden) do task.wait(0.2) end
+				task.wait(0.6)
+				if not gui.Parent or E.cerrando then return end
+				local ok, tab = pcall(crear)
+				if not ok then warn("[NX Analyzer] Novedades: " .. tostring(tab)); return end
+				while tab.Parent and not tab.Visible do task.wait(0.2) end   -- sin sitio todavía
+				if not tab.Parent or E.cerrando then return end
+				store.novedadesVistas = huella            -- solo cuenta cuando de verdad se ve
+				saveStore()
+				motionTween(tab, DS.motion.slow, { Size = UDim2.fromOffset(ANCHO + FILO * 2, ALTO + FILO) })
+			end)
+		end
+	end
+end
 
 print(("[Profile Analyzer v3.9.3] Cargado correctamente. Executor: %s"):format(EXECUTOR_NAME))
 
@@ -18090,7 +18064,8 @@ end)()
 			local ok, thumb = pcall(function()
 				return Players:GetUserThumbnailAsync(userId, Enum.ThumbnailType.HeadShot, Enum.ThumbnailSize.Size48x48)
 			end)
-			local content = (ok and thumb ~= "" and thumb) or PLACEHOLDER
+			if not (ok and type(thumb) == "string" and thumb ~= "") then return end   -- fallo: no se guarda
+			local content = thumb
 			if not avatarCache[userId] then
 				avatarCacheOrder[#avatarCacheOrder + 1] = userId
 				if #avatarCacheOrder > 100 then
