@@ -286,6 +286,18 @@ local function applyTheme(name)
 	local t = THEMES[name] or THEMES.negro
 	for k, v in pairs(t) do C[k] = v end
 	C._glow = t._glow or false
+	-- Títulos de categoría: el acento de la paleta, aclarado (u oscurecido en temas
+	-- claros) solo lo justo para leerse sobre las tarjetas (contraste 4.5).
+	local function rl(c)
+		local function f(v) return v <= 0.03928 and v / 12.92 or ((v + 0.055) / 1.055) ^ 2.4 end
+		return 0.2126 * f(c.R) + 0.7152 * f(c.G) + 0.0722 * f(c.B)
+	end
+	local fondo = rl(C.surface)
+	for paso = 0, 10 do
+		C.titulo = C.accent:Lerp(C.text, paso / 10)
+		local a = rl(C.titulo)
+		if (math.max(a, fondo) + 0.05) / (math.min(a, fondo) + 0.05) >= 4.5 then break end
+	end
 end
 -- ====================== COLECCION DE PALETAS ======================
 -- Se derivan los roles secundarios desde 5 colores base para no inflar THEMES.
@@ -498,6 +510,67 @@ do
 		end)
 	end
 
+	-- Cristal con relieve (glass + neumorfismo). Transparencia de cada ventana:
+	-- subir un valor la hace más transparente; bajarlo, más legible.
+	DS.VIDRIO = { ventana = 0.07, lista = 0.05, tabla = 0.05, barra = 0.07 }
+
+	-- Filo interior con la luz arriba a la izquierda y la sombra abajo a la derecha.
+	function DS.bisel(f, radio)
+		local b = Instance.new("Frame", f)
+		b.Name = "NXBisel"
+		b.Active = false
+		b.BackgroundTransparency = 1
+		b.Position = UDim2.fromOffset(1, 1)
+		b.Size = UDim2.new(1, -2, 1, -2)
+		Instance.new("UICorner", b).CornerRadius = UDim.new(0, radio - 1)
+		local st = Instance.new("UIStroke", b)
+		st.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+		st.Thickness = 1
+		st.Color = Color3.fromRGB(255, 255, 255)
+		local g = Instance.new("UIGradient", st)
+		g.Name = "NXBisel"
+		g.Rotation = 45
+		g.Color = ColorSequence.new({
+			ColorSequenceKeypoint.new(0, Color3.fromRGB(255, 255, 255)),
+			ColorSequenceKeypoint.new(0.5, Color3.fromRGB(255, 255, 255)),
+			ColorSequenceKeypoint.new(0.51, Color3.fromRGB(0, 0, 0)),
+			ColorSequenceKeypoint.new(1, Color3.fromRGB(0, 0, 0)),
+		})
+		g.Transparency = NumberSequence.new({
+			NumberSequenceKeypoint.new(0, 0.55),
+			NumberSequenceKeypoint.new(0.42, 1),
+			NumberSequenceKeypoint.new(0.62, 1),
+			NumberSequenceKeypoint.new(1, 0.5),
+		})
+		return b
+	end
+
+	-- Reflejo en diagonal + filo. Se llama antes de crear el contenido, que queda encima.
+	function DS.vidrio(f, radio)
+		local luz = Instance.new("Frame", f)
+		luz.Name = "NXReflejo"
+		luz.Active = false
+		luz.BorderSizePixel = 0
+		luz.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
+		luz.Size = UDim2.fromScale(1, 1)
+		Instance.new("UICorner", luz).CornerRadius = UDim.new(0, radio)
+		local g = Instance.new("UIGradient", luz)
+		g.Rotation = 45
+		g.Color = ColorSequence.new({
+			ColorSequenceKeypoint.new(0, Color3.fromRGB(255, 255, 255)),
+			ColorSequenceKeypoint.new(0.5, Color3.fromRGB(255, 255, 255)),
+			ColorSequenceKeypoint.new(0.51, Color3.fromRGB(0, 0, 0)),
+			ColorSequenceKeypoint.new(1, Color3.fromRGB(0, 0, 0)),
+		})
+		g.Transparency = NumberSequence.new({
+			NumberSequenceKeypoint.new(0, 0.91),
+			NumberSequenceKeypoint.new(0.42, 1),
+			NumberSequenceKeypoint.new(0.62, 1),
+			NumberSequenceKeypoint.new(1, 0.82),
+		})
+		return luz, DS.bisel(f, radio)
+	end
+
 	-- Fondo común de todas las notificaciones: liso, con el color, el borde y las
 	-- esquinas de las tarjetas del Analyzer. Sigue el tema en vivo.
 	function DS.fondoAviso(inst)
@@ -532,26 +605,16 @@ do
 		})
 		local st = Instance.new("UIStroke", card)
 		st.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
-		local stGrad = Instance.new("UIGradient", st)
-		stGrad.Rotation = 135
-		stGrad.Color = ColorSequence.new({
-			ColorSequenceKeypoint.new(0.0, Color3.fromRGB(255, 255, 255)),
-			ColorSequenceKeypoint.new(0.4, Color3.fromRGB(200, 200, 215)),
-			ColorSequenceKeypoint.new(1.0, Color3.fromRGB(80, 80, 100)),
-		})
-		stGrad.Transparency = NumberSequence.new({
-			NumberSequenceKeypoint.new(0.0, 0.10),
-			NumberSequenceKeypoint.new(0.4, 0.40),
-			NumberSequenceKeypoint.new(1.0, 0.75),
-		})
+		st.Transparency = 0.6                             -- borde discreto del tema, sin brillo
+		themed(st, "Color", "border")
 		-- Cristal según el tema; se repite en cada cambio de tema.
 		local viva = true
 		card.Destroying:Connect(function() viva = false end)
 		local function cristal()
 			if not viva then return "dead" end
 			local glow = C._glow
-			card.BackgroundTransparency = glow and 0.22 or 0
-			glassGrad.Enabled, stGrad.Enabled = glow, glow
+			card.BackgroundTransparency = glow and 0.22 or 0.25
+			glassGrad.Enabled = glow
 			if glow then
 				glassGrad.Color = ColorSequence.new({
 					ColorSequenceKeypoint.new(0.0, Color3.fromRGB(255, 255, 255)),
@@ -560,9 +623,6 @@ do
 					ColorSequenceKeypoint.new(1.0, C.surface),
 				})
 			end
-			st.Color = glow and Color3.fromRGB(255, 255, 255) or C.border
-			st.Transparency = glow and 0.20 or 0.6
-			st.Thickness = glow and 1.2 or 1
 		end
 		cristal()
 		onRepaint(cristal)
@@ -578,7 +638,7 @@ do
 			h.LayoutOrder = 0; h.Size = UDim2.new(1, 0, 0, 20); h.BackgroundTransparency = 1
 			h.Font = Enum.Font.GothamBold; h.TextSize = DS.text.md; h.TextColor3 = C.text
 			h.Text = opts.title; h.TextXAlignment = Enum.TextXAlignment.Left
-			themed(h, "TextColor3", opts.accent and "accent" or "text")
+			themed(h, "TextColor3", "titulo")
 		end
 		if opts.subtitle then
 			local s = Instance.new("TextLabel", card)
@@ -673,7 +733,8 @@ do
 		local btn = Instance.new("TextButton", parent)
 		if opts.order then btn.LayoutOrder = opts.order end
 		btn.Size = opts.size or UDim2.new(0, 0, 0, DS.h.button)
-		if not opts.size then btn.AutomaticSize = Enum.AutomaticSize.X end
+		if opts.size then btn.TextTruncate = Enum.TextTruncate.AtEnd   -- el texto nunca se sale
+		else btn.AutomaticSize = Enum.AutomaticSize.X end
 		btn.BackgroundColor3 = (style == "primary" and C.accent) or (style == "secondary" and C.surface) or Color3.new(0,0,0)
 		btn.BackgroundTransparency = (style == "ghost") and 1 or 0
 		btn.Text = text; btn.Font = Enum.Font.GothamBold; btn.TextSize = DS.text.md
@@ -689,15 +750,13 @@ do
 			themed(btn, "BackgroundColor3", "surface"); themed(btn, "TextColor3", "text")
 			local bst = Instance.new("UIStroke", btn)
 			bst.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
-			bst.Color = Color3.fromRGB(255, 255, 255)
-			bst.Transparency = 0.55
-			bst.Thickness = 1
+			bst.Transparency = 0.4
+			themed(bst, "Color", "border")
 			local vivo = true
 			btn.Destroying:Connect(function() vivo = false end)
 			local function cristal()
 				if not vivo then return "dead" end
-				btn.BackgroundTransparency = C._glow and 0.45 or 0
-				bst.Enabled = C._glow
+				btn.BackgroundTransparency = C._glow and 0.45 or 0.25
 			end
 			cristal()
 			onRepaint(cristal)
@@ -715,57 +774,10 @@ do
 		local h = Instance.new("TextLabel", parent)
 		h.LayoutOrder = order or 0
 		h.Size = UDim2.new(1, 0, 0, DS.h.header); h.BackgroundTransparency = 1
-		h.Font = Enum.Font.GothamBold; h.TextSize = DS.text.sm; h.TextColor3 = C.subtext
-		h.Text = string.upper(text); h.TextXAlignment = Enum.TextXAlignment.Left
-		themed(h, "TextColor3", "subtext")
+		h.Font = Enum.Font.GothamBold; h.TextSize = DS.text.sm; h.TextColor3 = C.titulo
+		h.Text = text; h.TextXAlignment = Enum.TextXAlignment.Left
+		themed(h, "TextColor3", "titulo")
 		return h
-	end
-
-	function DS.makeToggleRow(parent, label, desc, on, order, onToggle)
-		local card, _ = DS.makeCard(parent, { order = order })
-		local titleLbl = Instance.new("TextLabel", card)
-		titleLbl.LayoutOrder = 0; titleLbl.Size = UDim2.new(1, 0, 0, 20)
-		titleLbl.BackgroundTransparency = 1; titleLbl.Font = Enum.Font.GothamBold
-		titleLbl.TextSize = DS.text.md; titleLbl.TextColor3 = C.text
-		titleLbl.Text = label; titleLbl.TextXAlignment = Enum.TextXAlignment.Left
-		themed(titleLbl, "TextColor3", "text")
-
-		if desc then
-			local d = Instance.new("TextLabel", card)
-			d.LayoutOrder = 1; d.Size = UDim2.new(1, 0, 0, 0)
-			d.AutomaticSize = Enum.AutomaticSize.Y; d.BackgroundTransparency = 1
-			d.Font = Enum.Font.Gotham; d.TextSize = DS.text.xs; d.TextColor3 = C.subtext
-			d.Text = desc; d.TextWrapped = true; d.TextXAlignment = Enum.TextXAlignment.Left
-			themed(d, "TextColor3", "subtext")
-		end
-
-		local row = Instance.new("Frame", card)
-		row.LayoutOrder = 2; row.Size = UDim2.new(1, 0, 0, 24); row.BackgroundTransparency = 1
-		local rowLay = Instance.new("UIListLayout", row)
-		rowLay.FillDirection = Enum.FillDirection.Horizontal
-		rowLay.VerticalAlignment = Enum.VerticalAlignment.Center
-		rowLay.Padding = UDim.new(0, 10)
-
-		local stateLbl = Instance.new("TextLabel", row)
-		stateLbl.LayoutOrder = 2; stateLbl.Size = UDim2.new(0, 140, 0, 20)
-		stateLbl.BackgroundTransparency = 1; stateLbl.Font = Enum.Font.GothamBold
-		stateLbl.TextSize = DS.text.sm; stateLbl.TextXAlignment = Enum.TextXAlignment.Left
-
-		local function paint()
-			stateLbl.Text = on and "Activado" or "Desactivado"
-			stateLbl.TextColor3 = on and C.good or C.subtext
-		end
-
-		local sw, setOn, setBusy = DS._makeSwitch(row, on, function(newState)
-			on = newState
-			paint()
-			if onToggle then onToggle(newState) end
-		end)
-		sw.LayoutOrder = 1
-		paint()
-		onRepaint(paint)
-
-		return card, sw, setOn, setBusy, stateLbl
 	end
 
 	function DS.makeScoreBar(parent, label, score, levelTxt, color, order)
@@ -3149,22 +3161,19 @@ local function computeActivity(data)
 end
 
 -- ====================== RESUMEN AUTOMÁTICO ======================
-local function buildSummary(data, trust, trustLvl, alt, altLvl, infl, inflLvl, actLvl)
+-- Solo lo que las barras, Identidad y Estadísticas no dicen ya.
+local function buildSummary(data, alt)
 	local s = {}
-	local yrs  = data.AccountAgeYears or 0
-	local days = data.AccountAgeDays or 0
-	s[#s+1] = string.format("Cuenta de ~%.1f años (%d días).", yrs, days)
-	s[#s+1] = string.format("Actividad %s; confianza %s (%d/100).", actLvl, trustLvl, trust)
-	s[#s+1] = string.format("Riesgo de alt %s (%d/100).", altLvl, alt)
-	s[#s+1] = string.format("Influencia %s (%d/100).", inflLvl, infl)
-	if data.Verified == "Sí" then s[#s+1] = "Tiene insignia verificada." end
-	if days >= 730 and data.Badges ~= nil and toNum(data.Badges) == 0 and data.Groups ~= nil and toNum(data.Groups) == 0 then
+	if (data.AccountAgeDays or 0) >= 730 and data.Badges ~= nil and toNum(data.Badges) == 0
+		and data.Groups ~= nil and toNum(data.Groups) == 0 then
 		s[#s+1] = "Atención: cuenta antigua con muy poca actividad (posible cuenta comprada o abandonada)."
 	end
-	if alt >= 60 then
-		s[#s+1] = "El perfil encaja con patrones de cuenta secundaria/alt."
-	elseif alt < 20 then
-		s[#s+1] = "No muestra patrones típicos de alt."
+	if alt >= 61 then
+		s[#s+1] = "El perfil encaja con patrones de cuenta secundaria (alt)."
+	elseif alt >= 41 then
+		s[#s+1] = "Señales mixtas: podría ser un alt o una cuenta nueva o poco activa, pero legítima."
+	else
+		s[#s+1] = "No muestra patrones típicos de cuenta secundaria."
 	end
 	return table.concat(s, " ")
 end
@@ -3669,6 +3678,7 @@ local _wn_mk = { 0x64, 0x37, 0x65, 0x33, 0x61, 0x2D, 0x34, 0x61, 0x38, 0x63, 0x3
 _G.NXAlive = true
 local gui = Instance.new("ScreenGui")
 gui.Name = "UtilityPanel"
+gui.AutoLocalize = false   -- Roblox traducía los textos solo: la tecla "R" salía como "Der."
 _G.NXDuenio = gui                                     -- ejecución actual (lo mira cleanupAll)
 gui.ResetOnSpawn = false
 gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
@@ -3819,8 +3829,10 @@ local HIDE_KEY = Enum.KeyCode.RightShift
 local guiHidden = false
 local NXWin = {}
 NXWin.analyzing = false
--- Tecla del análisis rápido. Va aquí arriba porque Ajustes la lee al construirse.
+-- Tecla del análisis rápido (R si nunca se eligió; "" = sin tecla, devuelve nil).
+-- Va aquí arriba porque Ajustes la lee al construirse.
 function NXWin.teclaAnalisis()
+	if store.analyzeKey == "" then return nil end
 	local ok, k = pcall(function() return Enum.KeyCode[store.analyzeKey or "R"] end)
 	return ok and k or Enum.KeyCode.R
 end
@@ -4373,7 +4385,6 @@ main.Name = "main"
 main.Size = UDim2.new(0, 660, 0, 520)
 main.Position = UDim2.new(0.5, -330, 0.5, -260)
 main.BackgroundColor3 = C.bg
-main.BackgroundTransparency = (THEMES[store.theme] and THEMES[store.theme]._glow) and 0.95 or 0.02
 main.BorderSizePixel = 0
 main.Active = true
 main.ClipsDescendants = true
@@ -4385,7 +4396,7 @@ do
 	bgImg.Size = UDim2.fromScale(1, 1)
 	bgImg.Position = UDim2.fromScale(0, 0)
 	bgImg.BackgroundTransparency = 1
-	bgImg.ImageTransparency = 0
+	bgImg.ImageTransparency = 0.4
 	bgImg.ScaleType = Enum.ScaleType.Crop
 	bgImg.ZIndex = 0
 	bgImg.Parent = main
@@ -4399,7 +4410,9 @@ do
 	local function applyBg()
 		local isGlow = THEMES[store.theme] and THEMES[store.theme]._glow
 		bgImg.Visible = isGlow and true or false
-		main.BackgroundTransparency = isGlow and 0.95 or 0.02
+		-- Con imagen se ven dos capas: entre las dos dejan pasar lo mismo.
+		local v = _G.NXDS.VIDRIO.ventana
+		main.BackgroundTransparency = isGlow and v / bgImg.ImageTransparency or v
 		if isGlow then
 			local iconKey = getIconKey()
 			if _G.NXIcons and _G.NXIcons[iconKey] and _G.NXIcons[iconKey] ~= "" then
@@ -4408,11 +4421,12 @@ do
 		end
 	end
 
-	if THEMES[store.theme] and THEMES[store.theme]._glow then
-		bgImg.Visible = true
-	else
-		bgImg.Visible = false
-	end
+	applyBg()
+	local luz, filo = _G.NXDS.vidrio(main, 12)
+	track(main:GetPropertyChangedSignal("Size"):Connect(function()   -- minimizada: sin relieve
+		local si = main.Size.Y.Offset > 60
+		luz.Visible, filo.Visible = si, si
+	end))
 	task.spawn(function()
 		local iconKey = getIconKey()
 		if not _G.NXEsperaIcono(iconKey, bgImg) then return end
@@ -4454,8 +4468,8 @@ windowShadow.SliceCenter = Rect.new(49, 49, 450, 450)
 windowShadow.ZIndex = 0
 windowShadow.Parent = gui
 local function syncWindowShadow()
-	windowShadow.Size = main.Size + UDim2.fromOffset(28, 28)
-	windowShadow.Position = main.Position - UDim2.fromOffset(14, 14)
+	windowShadow.Size = main.Size + UDim2.fromOffset(36, 36)   -- la luz viene de arriba a la izquierda
+	windowShadow.Position = main.Position - UDim2.fromOffset(12, 10)
 end
 syncWindowShadow()
 track(main:GetPropertyChangedSignal("Size"):Connect(syncWindowShadow))
@@ -4466,34 +4480,11 @@ _G.NXEntrada.esconder(1, 16, windowShadow, main)          -- el tirador se suma 
 local header = Instance.new("Frame", main)
 header.Size = UDim2.new(1, 0, 0, 40)
 header.BackgroundColor3 = C.bg
-header.BackgroundTransparency = 0
+header.BackgroundTransparency = 1                         -- deja ver el cristal de la ventana
 header.BorderSizePixel = 0
 header.ClipsDescendants = true
 themed(header, "BackgroundColor3", "bg")
-if THEMES[store.theme] and THEMES[store.theme]._glow then
-	header.BackgroundTransparency = 1
-end
-table.insert(repaintExtra, function()
-	header.BackgroundTransparency = (THEMES[store.theme] and THEMES[store.theme]._glow) and 1 or 0
-end)
 Instance.new("UICorner", header).CornerRadius = UDim.new(0, 10)
-do
-	local btmFill = Instance.new("Frame", header)
-	btmFill.Name = "HeaderBtmFill"
-	btmFill.Size = UDim2.new(1, 0, 0, 12)
-	btmFill.Position = UDim2.new(0, 0, 1, -12)
-	btmFill.BackgroundColor3 = C.bg
-	btmFill.BorderSizePixel = 0
-	btmFill.ZIndex = header.ZIndex
-	themed(btmFill, "BackgroundColor3", "bg")
-	if THEMES[store.theme] and THEMES[store.theme]._glow then
-		btmFill.BackgroundTransparency = 1
-	end
-	table.insert(repaintExtra, function()
-		btmFill.BackgroundTransparency = (THEMES[store.theme] and THEMES[store.theme]._glow) and 1 or 0
-	end)
-end
-
 
 local title = Instance.new("TextLabel", header)
 title.Size = UDim2.new(1, -124, 1, 0)
@@ -6093,18 +6084,9 @@ local function addDescription(parent, text)
 end
 
 -- ====================== RENDER: TARJETA DE TEXTO (Análisis) ======================
-local function addNoteCard(parent, titleText, bodyText, accentRole)
+local function addNoteCard(parent, titleText, bodyText)
 	local DS = _G.NXDS
 	local card = DS.makeCard(parent, { title = titleText })
-	if accentRole then
-		for _, ch in ipairs(card:GetChildren()) do
-			if ch:IsA("TextLabel") and ch.Text == titleText then
-				ch.TextColor3 = C[accentRole] or C.accent
-				themed(ch, "TextColor3", accentRole)
-				break
-			end
-		end
-	end
 	local b = Instance.new("TextLabel", card)
 	b.LayoutOrder = 10
 	b.Size = UDim2.new(1, 0, 0, 0)
@@ -8535,6 +8517,7 @@ do
 					end
 					lines[#lines + 1] = "  " .. marker .. " " .. t.name .. ts
 				end
+				if data._namesHasMore then lines[#lines + 1] = "  Lista parcial: puede haber más nombres." end
 			elseif apiNames == nil then
 				lines[#lines + 1] = "Historial no disponible: la API de nombres no respondió."
 			else
@@ -9012,6 +8995,18 @@ do
 		_G.NXBienvenida.amigo(plr)
 	end
 
+	-- Hora de entrada de cada jugador: { segundo, exacta }. Roblox no la da, así que de
+	-- quien ya estaba solo se sabe el mínimo. Se conserva si el script se vuelve a ejecutar.
+	do
+		local llegadas = _G.NXLlegadas or setmetatable({}, { __mode = "k" })
+		_G.NXLlegadas = llegadas
+		for _, plr in ipairs(Players:GetPlayers()) do
+			if plr == player then llegadas[plr] = { 0, true }      -- time() cuenta desde tu entrada
+			elseif not llegadas[plr] then llegadas[plr] = { time(), false } end
+		end
+		track(Players.PlayerAdded:Connect(function(plr) llegadas[plr] = { time(), true } end))
+	end
+
 	-- Vive aquí (y no en la ventana de jugadores) para que cerrar esa ventana no
 	-- apague los avisos. Se pregunta a Roblox cada vez: la caché solo es respaldo.
 	track(Players.PlayerAdded:Connect(function(plr)
@@ -9038,6 +9033,7 @@ do
 	_G.NXCapa.limpiar("NXAvisos")
 	local avisos = Instance.new("ScreenGui")
 	avisos.Name = "NXAvisos"
+	avisos.AutoLocalize = false
 	avisos.ResetOnSpawn = false
 	avisos.IgnoreGuiInset = true
 	avisos.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
@@ -9483,19 +9479,25 @@ local function render(data, skipEntrance)
 	-- ---------- PESTAÑA PERFIL (layout: avatar LEFT + info RIGHT) ----------
 	local DS = _G.NXDS
 
-	-- Hero card: avatar + display name + username + status + NX tag in one card
+	-- Tarjeta principal: avatar · nombre y etiqueta, usuario, estado · datos a la derecha
 	local heroCard = DS.makeCard(profileScroll, {order = 0})
+	do                                                    -- mismo margen en los cuatro lados
+		local m = UDim.new(0, 14)
+		local pad = heroCard:FindFirstChildOfClass("UIPadding")
+		pad.PaddingTop, pad.PaddingBottom, pad.PaddingLeft, pad.PaddingRight = m, m, m, m
+		heroCard:FindFirstChildOfClass("UIListLayout").Padding = UDim.new(0, 14)
+	end
 	animateCardIn(heroCard, 0.0)
 	local heroInner = Instance.new("Frame", heroCard)
 	heroInner.LayoutOrder = 10
-	heroInner.Size = UDim2.new(1, 0, 0, 110)
-	heroInner.AutomaticSize = Enum.AutomaticSize.Y
+	heroInner.Size = UDim2.new(1, 0, 0, 96)
 	heroInner.BackgroundTransparency = 1
 
-	-- Avatar (left column, 100x100 circle)
+	-- Avatar de 96 px. Jugando: se encoge un poco y deja sitio al anillo verde.
+	local jugando = data.PresenceType == 2
 	local avatar = Instance.new("ImageButton", heroInner)
-	avatar.Size = UDim2.new(0, 100, 0, 100)
-	avatar.Position = UDim2.new(0, 0, 0, 0)
+	avatar.Size = jugando and UDim2.fromOffset(86, 86) or UDim2.fromOffset(96, 96)
+	avatar.Position = jugando and UDim2.fromOffset(5, 5) or UDim2.fromOffset(0, 0)
 	avatar.BackgroundColor3 = C.elevated
 	avatar.Image = data.AvatarUrl
 	avatar.AutoButtonColor = false
@@ -9506,19 +9508,99 @@ local function render(data, skipEntrance)
 		showCharacterModal(data.UserId, data.Username)
 	end)
 	-- (El avatar entra con el resto de la tarjeta: animateCardIn.)
+	if jugando then
+		local anillo = Instance.new("Frame", heroInner)
+		anillo.Name = "AnilloEstado"
+		anillo.Active = false
+		anillo.BackgroundTransparency = 1
+		anillo.Position = UDim2.fromOffset(2, 2)
+		anillo.Size = UDim2.fromOffset(92, 92)
+		Instance.new("UICorner", anillo).CornerRadius = UDim.new(1, 0)
+		local st = Instance.new("UIStroke", anillo)
+		st.Thickness = 2
+		themed(st, "Color", "good")
+	end
 
-	-- Info (right column)
+	-- Datos de la derecha: solo los que se conocen
+	local STATS_W = 116
+	local statsCol = Instance.new("Frame", heroInner)
+	statsCol.Name = "Datos"
+	statsCol.AnchorPoint = Vector2.new(1, 0)
+	statsCol.Position = UDim2.fromScale(1, 0)
+	statsCol.Size = UDim2.new(0, STATS_W, 1, 0)
+	statsCol.BackgroundTransparency = 1
+	local nDatos = 0
+	do
+		local lay = Instance.new("UIListLayout", statsCol)
+		lay.SortOrder = Enum.SortOrder.LayoutOrder
+		lay.VerticalAlignment = Enum.VerticalAlignment.Center
+		lay.Padding = UDim.new(0, 8)
+		local function dato(etiqueta, valor)
+			nDatos = nDatos + 1
+			local f = Instance.new("Frame", statsCol)
+			f.LayoutOrder = nDatos
+			f.Size = UDim2.new(1, 0, 0, 44)
+			f.BorderSizePixel = 0
+			f.BackgroundColor3 = C.neutral:Lerp(C.text, 0.03)   -- se separa un poco de la tarjeta
+			Instance.new("UICorner", f).CornerRadius = DS.corner.sm
+			local res
+			for i, t in ipairs({ { etiqueta, 10, Enum.Font.Gotham, 0.25 }, { valor, 13, Enum.Font.GothamBold, 0 } }) do
+				local l = Instance.new("TextLabel", f)
+				l.BackgroundTransparency = 1
+				l.Position = UDim2.fromOffset(10, i == 1 and 6 or 20)
+				l.Size = UDim2.new(1, -20, 0, i == 1 and 13 or 18)
+				l.Font, l.TextSize = t[3], t[2]
+				l.TextXAlignment = Enum.TextXAlignment.Left
+				l.TextTruncate = Enum.TextTruncate.AtEnd
+				l.Text = t[1]
+				l.TextTransparency = t[4]
+				themed(l, "TextColor3", "text")
+				res = l
+			end
+			return res
+		end
+
+		local plr = Players:GetPlayerByUserId(data.UserId)
+		local llegada = plr and _G.NXLlegadas and _G.NXLlegadas[plr]
+		if llegada then
+			local function tiempo()                       -- "+" = ya estaba: es el mínimo seguro
+				local min = math.floor((time() - llegada[1]) / 60)
+				local t = min < 1 and "1 min" or min < 60 and min .. " min"
+					or string.format("%d h %02d min", math.floor(min / 60), min % 60)
+				return (min < 1 and "< " or llegada[2] and "" or "+") .. t
+			end
+			local lbl = dato("En el servidor", tiempo())
+			task.spawn(function()
+				while true do
+					task.wait(15)
+					if not lbl.Parent or not heroCard.Parent or not plr.Parent then return end
+					lbl.Text = tiempo()
+				end
+			end)
+		end
+	end
+
+	-- Nombre, usuario y estado: juntos y centrados respecto al avatar
 	local infoCol = Instance.new("Frame", heroInner)
-	infoCol.Size = UDim2.new(1, -116, 0, 100)
-	infoCol.Position = UDim2.new(0, 116, 0, 0)
+	infoCol.Position = UDim2.fromOffset(112, 0)
 	infoCol.BackgroundTransparency = 1
+	do
+		local lay = Instance.new("UIListLayout", infoCol)
+		lay.SortOrder = Enum.SortOrder.LayoutOrder
+		lay.VerticalAlignment = Enum.VerticalAlignment.Center
+		lay.Padding = UDim.new(0, 2)
+	end
 
-	local displayLbl = Instance.new("TextLabel", infoCol)
-	displayLbl.Size = UDim2.new(1, 0, 0, 22)
-	displayLbl.Position = UDim2.new(0, 0, 0, 4)
+	local nameRow = Instance.new("Frame", infoCol)
+	nameRow.LayoutOrder = 1
+	nameRow.Size = UDim2.new(1, 0, 0, 24)
+	nameRow.BackgroundTransparency = 1
+
+	local displayLbl = Instance.new("TextLabel", nameRow)
+	displayLbl.Size = UDim2.fromScale(1, 1)
 	displayLbl.BackgroundTransparency = 1
 	displayLbl.Font = Enum.Font.GothamBold
-	displayLbl.TextSize = DS.text.xl
+	displayLbl.TextSize = 20
 	displayLbl.TextColor3 = C.text
 	displayLbl.Text = data.DisplayName or data.Username
 	displayLbl.TextXAlignment = Enum.TextXAlignment.Left
@@ -9526,11 +9608,11 @@ local function render(data, skipEntrance)
 	themed(displayLbl, "TextColor3", "text")
 
 	local userLbl = Instance.new("TextLabel", infoCol)
-	userLbl.Size = UDim2.new(1, 0, 0, 16)
-	userLbl.Position = UDim2.new(0, 0, 0, 28)
+	userLbl.LayoutOrder = 2
+	userLbl.Size = UDim2.new(1, 0, 0, 15)
 	userLbl.BackgroundTransparency = 1
 	userLbl.Font = Enum.Font.Gotham
-	userLbl.TextSize = DS.text.md
+	userLbl.TextSize = 12
 	userLbl.TextColor3 = C.subtext
 	userLbl.Text = "@" .. (data.Username or "")
 	userLbl.TextXAlignment = Enum.TextXAlignment.Left
@@ -9539,21 +9621,21 @@ local function render(data, skipEntrance)
 
 	-- Presence indicator dot + text
 	local presRow = Instance.new("Frame", infoCol)
-	presRow.Size = UDim2.new(1, 0, 0, 16)
-	presRow.Position = UDim2.new(0, 0, 0, 50)
+	presRow.LayoutOrder = 3
+	presRow.Size = UDim2.new(1, 0, 0, 17)
 	presRow.BackgroundTransparency = 1
 	local presDot = Instance.new("Frame", presRow)
-	presDot.Size = UDim2.fromOffset(8, 8)
-	presDot.Position = UDim2.new(0, 0, 0.5, -4)
+	presDot.Size = UDim2.fromOffset(7, 7)
+	presDot.Position = UDim2.new(0, 0, 0.5, -3)
 	presDot.BackgroundColor3 = presenceColorFor(data.PresenceType)
 	presDot.BorderSizePixel = 0
 	Instance.new("UICorner", presDot).CornerRadius = UDim.new(1, 0)
 	local presLbl = Instance.new("TextLabel", presRow)
-	presLbl.Size = UDim2.new(1, -14, 1, 0)
-	presLbl.Position = UDim2.new(0, 14, 0, 0)
+	presLbl.Size = UDim2.new(1, -13, 1, 0)
+	presLbl.Position = UDim2.new(0, 13, 0, 0)
 	presLbl.BackgroundTransparency = 1
-	presLbl.Font = Enum.Font.Gotham
-	presLbl.TextSize = DS.text.sm
+	presLbl.Font = Enum.Font.GothamMedium
+	presLbl.TextSize = 12
 	presLbl.TextColor3 = presenceColorFor(data.PresenceType)
 	presLbl.Text = data.Presence or ""
 	presRow.Visible = data.Presence ~= nil
@@ -9563,7 +9645,7 @@ local function render(data, skipEntrance)
 	-- Action buttons row under the avatar/info
 	local actRow = Instance.new("Frame", heroCard)
 	actRow.LayoutOrder = 20
-	actRow.Size = UDim2.new(1, 0, 0, 34)
+	actRow.Size = UDim2.new(1, 0, 0, 30)
 	actRow.BackgroundTransparency = 1
 	local actLay = Instance.new("UIListLayout", actRow)
 	actLay.FillDirection = Enum.FillDirection.Horizontal
@@ -9573,7 +9655,7 @@ local function render(data, skipEntrance)
 
 	actRow.ClipsDescendants = false
 	-- 1 botón: ancho completo
-	local viewCharBtn = DS.makeButton(actRow, "Ver avatar", "secondary", {order = 1, size = UDim2.new(1, -2, 0, 28)})
+	local viewCharBtn = DS.makeButton(actRow, "Ver avatar", "secondary", {order = 1, size = UDim2.new(1, 0, 0, 30)})
 	viewCharBtn.MouseButton1Click:Connect(function()
 		showCharacterModal(data.UserId, data.Username)
 	end)
@@ -9582,8 +9664,8 @@ local function render(data, skipEntrance)
 
 	-- 2 botones: 1 gap de 8px
 	if data.PresenceType == 2 and data.PresencePlace and data.PresenceGame then
-		viewCharBtn.Size = UDim2.new(0.5, -4, 0, 28)
-		local joinBtn = DS.makeButton(actRow, "Unirse", "secondary", {order = 3, size = UDim2.new(0.5, -4, 0, 28)})
+		viewCharBtn.Size = UDim2.new(0.5, -4, 0, 30)
+		local joinBtn = DS.makeButton(actRow, "Unirse", "secondary", {order = 3, size = UDim2.new(0.5, -4, 0, 30)})
 		joinBtn.MouseButton1Click:Connect(function()
 			statusLabel.Text = "Intentando unirse..."
 			local TS = game:GetService("TeleportService")
@@ -9596,126 +9678,63 @@ local function render(data, skipEntrance)
 		end)
 	end
 
-	-- NX Tag chip (under hero card)
-	local nxRow = Instance.new("Frame", heroCard)
-	nxRow.Name = "NXTagRow"
-	nxRow.LayoutOrder = 15
-	nxRow.Size = UDim2.new(1, 0, 0, 30)
-	nxRow.AutomaticSize = Enum.AutomaticSize.Y
-	nxRow.BackgroundTransparency = 1
-	nxRow.Visible = false
-
-	local nxChip = Instance.new("Frame", nxRow)
+	-- Etiqueta NX: píldora pequeña a la derecha del nombre, mismo estilo que el head tag
+	local nxChip = Instance.new("TextLabel", nameRow)
 	nxChip.Name = "NXTag"
-	nxChip.Size = UDim2.new(0, 0, 0, 0)
-	nxChip.AutomaticSize = Enum.AutomaticSize.XY
-	nxChip.BackgroundColor3 = Color3.fromRGB(0, 0, 0)   -- mismo estilo que el head tag
-	nxChip.BackgroundTransparency = 0
+	nxChip.AnchorPoint = Vector2.new(0, 0.5)
+	nxChip.Size = UDim2.fromOffset(0, 18)
+	nxChip.AutomaticSize = Enum.AutomaticSize.X
+	nxChip.BackgroundColor3 = Color3.fromRGB(0, 0, 0)
 	nxChip.BorderSizePixel = 0
-	Instance.new("UICorner", nxChip).CornerRadius = UDim.new(0, 7)
-	local nxStroke = Instance.new("UIStroke", nxChip)
-	nxStroke.Thickness = 1
-	nxStroke.Color = Color3.fromRGB(255, 255, 255)
-	nxStroke.Transparency = 0.5
-	nxStroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
-	local nxPad = Instance.new("UIPadding", nxChip)
-	nxPad.PaddingLeft = UDim.new(0, 12); nxPad.PaddingRight = UDim.new(0, 12)
-	nxPad.PaddingTop = UDim.new(0, 6); nxPad.PaddingBottom = UDim.new(0, 6)
-	local nxList = Instance.new("UIListLayout", nxChip)
-	nxList.FillDirection = Enum.FillDirection.Horizontal
-	nxList.VerticalAlignment = Enum.VerticalAlignment.Center
-	nxList.HorizontalAlignment = Enum.HorizontalAlignment.Left
-	nxList.SortOrder = Enum.SortOrder.LayoutOrder
-	nxList.Padding = UDim.new(0, 8)
-
-	local nxIcon = Instance.new("ImageLabel", nxChip)
-	nxIcon.Name = "NXIcon"
-	nxIcon.BackgroundTransparency = 1
-	nxIcon.Size = UDim2.fromOffset(24, 24)
-	nxIcon.ScaleType = Enum.ScaleType.Fit
-	nxIcon.LayoutOrder = 1
-	nxIcon.Visible = false
-
-	local nxTextCol = Instance.new("Frame", nxChip)
-	nxTextCol.Name = "TextColumn"
-	nxTextCol.BackgroundTransparency = 1
-	nxTextCol.AutomaticSize = Enum.AutomaticSize.XY
-	nxTextCol.Size = UDim2.fromOffset(0, 0)
-	nxTextCol.LayoutOrder = 2
-	local nxTextLay = Instance.new("UIListLayout", nxTextCol)
-	nxTextLay.FillDirection = Enum.FillDirection.Vertical
-	nxTextLay.SortOrder = Enum.SortOrder.LayoutOrder
-	nxTextLay.Padding = UDim.new(0, 1)
-
-	local nxLabel = Instance.new("TextLabel", nxTextCol)
-	nxLabel.Name = "Role"
-	nxLabel.LayoutOrder = 1
-	nxLabel.AutomaticSize = Enum.AutomaticSize.XY
-	nxLabel.Size = UDim2.fromOffset(0, 0)
-	nxLabel.BackgroundTransparency = 1
-	nxLabel.Font = Enum.Font.GothamBlack
-	nxLabel.TextSize = 13
-	nxLabel.TextColor3 = Color3.fromRGB(255, 255, 255)
-	nxLabel.Text = ""
-	local nxRoleStroke = Instance.new("UIStroke", nxLabel)
-	nxRoleStroke.Thickness = 0.8
-	nxRoleStroke.Color = Color3.fromRGB(0, 0, 0)
-	nxRoleStroke.Transparency = 0.2
-
-	local nxUsername = Instance.new("TextLabel", nxTextCol)
-	nxUsername.Name = "Username"
-	nxUsername.LayoutOrder = 2
-	nxUsername.AutomaticSize = Enum.AutomaticSize.XY
-	nxUsername.Size = UDim2.fromOffset(0, 0)
-	nxUsername.BackgroundTransparency = 1
-	nxUsername.Font = Enum.Font.GothamMedium
-	nxUsername.TextSize = 11
-	nxUsername.TextColor3 = Color3.fromRGB(180, 180, 190)
-	nxUsername.Text = ""
-	nxUsername.Visible = false   -- el perfil solo muestra el rol
-	local nxNameStroke = Instance.new("UIStroke", nxUsername)
-	nxNameStroke.Thickness = 1
-	nxNameStroke.Color = Color3.fromRGB(0, 0, 0)
-	nxNameStroke.Transparency = 0.3
-
-	local nxBadge = Instance.new("ImageLabel", nxChip)
-	nxBadge.Name = "NXBadge"
-	nxBadge.BackgroundTransparency = 1
-	nxBadge.Size = UDim2.fromOffset(18, 18)
-	nxBadge.ScaleType = Enum.ScaleType.Fit
-	nxBadge.ImageColor3 = Color3.fromRGB(255, 255, 255)
-	nxBadge.LayoutOrder = 3
-	nxBadge.Visible = false      -- logo NX retirado (igual que el head tag)
-	nxBadge.Image = (_G.NXIcons and _G.NXIcons.logo_nx) or ""
-	if nxBadge.Image == "" then
-		task.spawn(function()
-			if searchGen ~= renderGen then return end
-			local tries = 0
-			while not (_G.NXIcons and _G.NXIcons.logo_nx and _G.NXIcons.logo_nx ~= "") do
-				tries = tries + 1; if tries > 50 then return end; task.wait(0.1)
-				if searchGen ~= renderGen then return end
-			end
-			if nxBadge and nxBadge.Parent then nxBadge.Image = _G.NXIcons.logo_nx end
-		end)
+	nxChip.Font = Enum.Font.GothamBlack
+	nxChip.TextSize = 10
+	nxChip.TextColor3 = Color3.fromRGB(255, 255, 255)
+	nxChip.Text = ""
+	nxChip.Visible = false
+	Instance.new("UICorner", nxChip).CornerRadius = UDim.new(1, 0)
+	do
+		local st = Instance.new("UIStroke", nxChip)
+		st.ApplyStrokeMode = Enum.ApplyStrokeMode.Border  -- en un texto, sin esto bordea las letras
+		st.Color = Color3.fromRGB(255, 255, 255)
+		st.Transparency = 0.5
+		local pad = Instance.new("UIPadding", nxChip)
+		pad.PaddingLeft, pad.PaddingRight = UDim.new(0, 8), UDim.new(0, 8)
 	end
+
+	-- Reparte el ancho: si no caben, se quitan los datos de la derecha; un nombre
+	-- largo se corta y la etiqueta sigue entera a su lado.
+	local function encajar()
+		local total = heroInner.AbsoluteSize.X
+		local conDatos = nDatos > 0 and (total <= 0 or total >= 380)
+		statsCol.Visible = conDatos
+		infoCol.Size = UDim2.new(1, -112 - (conDatos and STATS_W + 12 or 0), 1, 0)
+		if total <= 0 then return end
+		local libre = total - 112 - (conDatos and STATS_W + 12 or 0)
+		local chip = nxChip.Visible and nxChip.AbsoluteSize.X + 10 or 0
+		local ok, medida = pcall(function()
+			return game:GetService("TextService"):GetTextSize(displayLbl.Text, displayLbl.TextSize, displayLbl.Font, Vector2.new(1e4, 1e4)).X
+		end)
+		local w = math.max(20, math.min(ok and medida + 2 or libre, libre - chip))
+		displayLbl.Size = UDim2.new(0, w, 1, 0)
+		nxChip.Position = UDim2.new(0, w + 9, 0.5, 0)
+	end
+	encajar()
+	heroInner:GetPropertyChangedSignal("AbsoluteSize"):Connect(encajar)
+	nxChip:GetPropertyChangedSignal("AbsoluteSize"):Connect(encajar)
 
 	do
 		local renderedFor = data.UserId
 		local function applyTag(t)
-			if not t or not nxRow.Parent then return end
+			if not t or not nxChip.Parent then return end
 			if currentData == nil or currentData.UserId ~= renderedFor then return end
 
 			-- Solo el rol ("NX OWNER", "NX USER"...): sin icono, sin usuario.
-			nxIcon.Visible = false
-			local txtIcon = nxChip:FindFirstChild("NXIconText")
-			if txtIcon then txtIcon.Visible = false end
 			local r = string.upper(tostring(t.tag or ""))
 			if r == "" or r == "USERS" or r == "USER" or r == "MEMBER" or r == "INTEGRANTES" then r = "USER" end
 			if r:sub(1, 3) ~= "NX " then r = "NX " .. r end
-			nxLabel.Text = r
-			nxUsername.Text = data.DisplayName or data.Username or ""
-
-			nxRow.Visible = true
+			nxChip.Text = r
+			nxChip.Visible = true
+			encajar()
 		end
 		local now = getNXTag(data.UserId)
 		if now then
@@ -9723,7 +9742,7 @@ local function render(data, skipEntrance)
 		else
 			local function reintentar()
 				if currentData == nil or currentData.UserId ~= renderedFor then return end
-				if not nxRow.Parent then return end
+				if not nxChip.Parent then return end
 				applyTag(getNXTag(renderedFor))
 			end
 			_G.NXTagKit.alCargarLegacy(reintentar)
@@ -9773,7 +9792,7 @@ local function render(data, skipEntrance)
 	-- NO usar animateCardIn aquí: idCard tiene su propio cellStagger por fila
 	-- que ya anima cada celda individualmente. Doble animación causa conflicto
 	-- de tweens y delay visual.
-	local idCard = DS.makeCard(profileScroll, {order = 1})
+	local idCard = DS.makeCard(profileScroll, {order = 1, title = "Identidad"})
 	if ANIM.enabled and not skipEntrance then
 		local glassT = (THEMES[store.theme] and THEMES[store.theme]._glow) and 0.3 or 0
 		idCard.BackgroundTransparency = 1
@@ -9782,44 +9801,6 @@ local function render(data, skipEntrance)
 			local fadeInfo = TweenInfo.new(0.2, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
 			motionTween(idCard, fadeInfo, { BackgroundTransparency = glassT })
 		end)
-	end
-
-	-- Custom header: circular icon + title/subtitle
-	do
-		local hdr = Instance.new("Frame", idCard)
-		hdr.LayoutOrder = 0; hdr.Size = UDim2.new(1, 0, 0, 42); hdr.BackgroundTransparency = 1
-
-		local ico = Instance.new("Frame", hdr)
-		ico.Size = UDim2.fromOffset(36, 36)
-		ico.Position = UDim2.new(0, 0, 0.5, 0); ico.AnchorPoint = Vector2.new(0, 0.5)
-		ico.BackgroundColor3 = C.accent; ico.BackgroundTransparency = 0.85; ico.BorderSizePixel = 0
-		Instance.new("UICorner", ico).CornerRadius = DS.corner.pill
-		themed(ico, "BackgroundColor3", "accent")
-		local hdrAsset = _G.NXIcons and _G.NXIcons.username or ""
-		if hdrAsset ~= "" then
-			local icoImg = Instance.new("ImageLabel", ico)
-			icoImg.Size = UDim2.fromOffset(22, 22)
-			icoImg.AnchorPoint = Vector2.new(0.5, 0.5)
-			icoImg.Position = UDim2.new(0.5, 0, 0.5, 0)
-			icoImg.BackgroundTransparency = 1
-			icoImg.Image = hdrAsset
-			icoImg.ImageColor3 = C.accent
-			icoImg.ScaleType = Enum.ScaleType.Fit
-			themed(icoImg, "ImageColor3", "accent")
-		end
-
-		local ttl = Instance.new("TextLabel", hdr)
-		ttl.Size = UDim2.new(1, -44, 0, 20); ttl.Position = UDim2.new(0, 44, 0, 2)
-		ttl.BackgroundTransparency = 1; ttl.Font = Enum.Font.GothamBold; ttl.TextSize = DS.text.xl
-		ttl.TextColor3 = C.text; ttl.Text = "Identidad"; ttl.TextXAlignment = Enum.TextXAlignment.Left
-		themed(ttl, "TextColor3", "text")
-
-		local sub = Instance.new("TextLabel", hdr)
-		sub.Size = UDim2.new(1, -44, 0, 14); sub.Position = UDim2.new(0, 44, 0, 24)
-		sub.BackgroundTransparency = 1; sub.Font = Enum.Font.Gotham; sub.TextSize = DS.text.sm
-		sub.TextColor3 = C.subtext; sub.Text = "Información básica de la cuenta"
-		sub.TextXAlignment = Enum.TextXAlignment.Left
-		themed(sub, "TextColor3", "subtext")
 	end
 
 	-- Identity rows container (card con glow, vertical, full-width)
@@ -9836,13 +9817,8 @@ local function render(data, skipEntrance)
 	do
 		local gst = Instance.new("UIStroke", idGrid)
 		gst.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
-		if THEMES[store.theme] and THEMES[store.theme]._glow then
-			gst.Thickness = 1; gst.Transparency = 0.45
-			gst.Color = Color3.fromRGB(200, 200, 215)
-		else
-			gst.Color = C.border; gst.Transparency = 0.6; gst.Thickness = 1
-			themed(gst, "Color", "border")
-		end
+		gst.Transparency = 0.6
+		themed(gst, "Color", "border")
 	end
 	do
 		local lay = Instance.new("UIListLayout", idGrid)
@@ -9986,8 +9962,10 @@ local function render(data, skipEntrance)
 			return cell
 		end
 
-		makeInfoCell(NXI.username    or "", "Username",        data.Username,                    1, data.Username, nil, "username")
-		makeInfoCell(NXI.displayname or "", "Display Name",    data.DisplayName,                 2, data.DisplayName, nil, "displayname")
+		-- Nombre y usuario se repiten aquí a propósito: es donde se copian.
+		-- El enlace va en Huella y el grupo principal, en Estadísticas.
+		makeInfoCell(NXI.displayname or "", "Display Name",    data.DisplayName,                 1, data.DisplayName, nil, "displayname")
+		makeInfoCell(NXI.username    or "", "Username",        data.Username,                    2, data.Username, nil, "username")
 		makeInfoCell(NXI.userid      or "", "UserId",          tostring(data.UserId),            3, data.UserId, nil, "userid")
 		-- Lo que no se pudo obtener no se dibuja: ni guiones ni avisos.
 		local function hay(v) return v ~= nil and not tostring(v):find("^No disponible") and not tostring(v):find("^No verificable") end
@@ -10012,14 +9990,6 @@ local function render(data, skipEntrance)
 		end
 		if hay(data.Created) then makeInfoCell(NXI.creacion or "", "Creación", data.Created, 8) end
 		if hay(data.AccountAge) then makeInfoCell(NXI.edad or "", "Edad de cuenta", data.AccountAge, 9) end
-		makeInfoCell(NXI.link        or "", "Enlace al perfil", data.ProfileUrl,                 10, data.ProfileUrl, nil, "link")
-		if data.PrimaryGroup and data.PrimaryGroup.group then
-			local g = data.PrimaryGroup.group
-			local r = data.PrimaryGroup.role
-			local txt = (g.name or "?")
-			if r and r.name then txt = txt .. " (" .. r.name .. ")" end
-			makeInfoCell("", "Grupo Principal", txt, 11, nil, nil, nil)
-		end
 		-- Ocultar divider de la última fila
 		local lastCell = nil
 		for _, ch in ipairs(idGrid:GetChildren()) do
@@ -10063,156 +10033,102 @@ local function render(data, skipEntrance)
 	end
 
 
-	-- ---------- HISTORIAL DE NOMBRES (reincorporado en v3.1.0) ----------
-	local historyFrame = DS.makeCard(profileScroll, {order = 15, title = "Historial de nombres"})
-	animateCardIn(historyFrame, 0.24)
-	historyFrame.Name = "NameHistory"
-
-	local loadingHist = Instance.new("TextLabel", historyFrame)
-	loadingHist.LayoutOrder = 5
-	loadingHist.Size = UDim2.new(1, 0, 0, 18)
-	loadingHist.BackgroundTransparency = 1
-	loadingHist.Font = Enum.Font.Gotham
-	loadingHist.TextSize = DS.text.sm
-	loadingHist.TextColor3 = C.subtext
-	loadingHist.Text = "Cargando..."
-	loadingHist.TextXAlignment = Enum.TextXAlignment.Left
-	themed(loadingHist, "TextColor3", "subtext")
-
-	local historyFor = data.UserId
-	-- Pasa por el canal compartido de NX Plus: el Panel de Identidad pide lo
-	-- mismo y se dibuja a la vez, así que sin esto salían DOS peticiones a
-	-- username-history por perfil. Fallback al método directo si el módulo no
-	-- estuviera cargado, para no depender de él.
-	local function conNombres(cb)
-		if data._namesCached ~= nil then
-			cb(data._namesCached or nil, data._namesHasMore or false)
-			return
-		end
-		local viaModulo
-		pcall(function()
-			if _G.NXPlus and type(_G.NXPlus.nombres) == "function" then
-				viaModulo = _G.NXPlus.nombres
-			end
-		end)
-		if viaModulo then viaModulo(data, cb); return end
-		data._namesWaiters = data._namesWaiters or {}
-		table.insert(data._namesWaiters, cb)
-		if data._namesInflight then return end
-		data._namesInflight = true
-		-- Sin guarda de búsqueda: el resultado es de 'data' (se cachea con él) y
-		-- cortar aquí dejaría _namesInflight en true para siempre.
-		task.spawn(function()
-			local names, hasMore = getNameHistory(data.UserId)
-			data._namesCached = names or false
-			data._namesHasMore = hasMore or false
-			data._namesInflight = false
-			local esperando = data._namesWaiters or {}
-			data._namesWaiters = nil
-			for _, w in ipairs(esperando) do pcall(w, names, hasMore) end
-		end)
-	end
-	conNombres(function(names, hasMore)
-		if currentData == nil or currentData.UserId ~= historyFor then return end
-		if not historyFrame.Parent then return end
-		if not names then historyFrame.Visible = false; return end
-		_G.NXCrece(historyFrame, function()
-		if loadingHist and loadingHist.Parent then loadingHist:Destroy() end
-
-		local current = Instance.new("Frame", historyFrame)
-		current.LayoutOrder = 10
-		current.Size = UDim2.new(1, 0, 0, 24)
-		current.BackgroundColor3 = C.accent
-		current.BackgroundTransparency = 0.85
-		current.BorderSizePixel = 0
-		current.ClipsDescendants = true
-		Instance.new("UICorner", current).CornerRadius = DS.corner.sm
-		local curLabel = Instance.new("TextLabel", current)
-		curLabel.Size = UDim2.new(1, -10, 1, 0)
-		curLabel.Position = UDim2.new(0, 5, 0, 0)
-		curLabel.BackgroundTransparency = 1
-		curLabel.Font = Enum.Font.GothamBold
-		curLabel.TextSize = DS.text.md
-		curLabel.TextColor3 = C.text
-		curLabel.Text = "Actual: " .. data.Username
-		curLabel.TextXAlignment = Enum.TextXAlignment.Left
-		curLabel.TextTruncate = Enum.TextTruncate.AtEnd
-		themed(curLabel, "TextColor3", "text")
-
-		if #names > 0 then
-			local prevHeader = Instance.new("TextLabel", historyFrame)
-			prevHeader.LayoutOrder = 11
-			prevHeader.Size = UDim2.new(1, 0, 0, 18)
-			prevHeader.BackgroundTransparency = 1
-			prevHeader.Font = Enum.Font.Gotham
-			prevHeader.TextSize = DS.text.sm
-			prevHeader.TextColor3 = C.subtext
-			prevHeader.Text = "Nombres anteriores (" .. #names .. "):"
-			prevHeader.TextXAlignment = Enum.TextXAlignment.Left
-			themed(prevHeader, "TextColor3", "subtext")
-
-			for i, name in ipairs(names) do
-				local entry = Instance.new("Frame", historyFrame)
-				entry.LayoutOrder = 11 + i
-				entry.Size = UDim2.new(1, 0, 0, 18)
-				entry.BackgroundTransparency = 1
-				entry.ClipsDescendants = true
-				local entryLabel = Instance.new("TextLabel", entry)
-				entryLabel.Size = UDim2.new(1, -10, 1, 0)
-				entryLabel.Position = UDim2.new(0, 5, 0, 0)
-				entryLabel.BackgroundTransparency = 1
-				entryLabel.Font = Enum.Font.Gotham
-				entryLabel.TextSize = DS.text.sm
-				entryLabel.TextColor3 = C.text
-				entryLabel.Text = "• " .. name
-				entryLabel.TextXAlignment = Enum.TextXAlignment.Left
-				entryLabel.TextTruncate = Enum.TextTruncate.AtEnd
-				themed(entryLabel, "TextColor3", "text")
-			end
-
-			if hasMore then
-				local more = Instance.new("TextLabel", historyFrame)
-				more.LayoutOrder = 100 + #names
-				more.Size = UDim2.new(1, 0, 0, 16)
-				more.BackgroundTransparency = 1
-				more.Font = Enum.Font.Gotham
-				more.TextSize = DS.text.xs
-				more.TextColor3 = C.textDisabled
-				more.Text = "Lista parcial: puede haber más nombres."
-				more.TextXAlignment = Enum.TextXAlignment.Left
-				themed(more, "TextColor3", "textDisabled")
-			end
-		else
-			local none = Instance.new("TextLabel", historyFrame)
-			none.LayoutOrder = 11
-			none.Size = UDim2.new(1, 0, 0, 18)
-			none.BackgroundTransparency = 1
-			none.Font = Enum.Font.Gotham
-			none.TextSize = DS.text.sm
-			none.TextColor3 = C.subtext
-			none.Text = "Sin nombres anteriores visibles."
-			none.TextXAlignment = Enum.TextXAlignment.Left
-			themed(none, "TextColor3", "subtext")
-		end
-		end)
-	end)
-
 	-- ---------- PESTAÑA ESTADÍSTICAS ----------
-	local statsCard = DS.makeCard(statsScroll, {order = 0, title = "Estadísticas"})
-	animateCardIn(statsCard, 0.0)
 	-- addFriendsDropdown(statsScroll, data, 5) -- desactivado: lista requiere auth que el executor no soporta
+	-- Arriba, las tres cifras principales en grande; debajo, el resto en filas con icono.
+	-- Lo que no se pudo obtener no se dibuja.
 	do
-		local n = 0
-		for i, f in ipairs({ { "Amigos", "Friends" }, { "Seguidores", "Followers" }, { "Siguiendo", "Following" },
-			{ "Grupos", "Groups" }, { "Badges", "Badges" }, { "Favoritos", "Favorites" },
-			{ "Experiencias creadas", "CreatedGames" } }) do
-			local v = data[f[2]]
-			if v ~= nil then
-				n = n + 1
-				DS.makeDataRow(statsCard, f[1], tostring(v), { order = i })
-			end
+		local function texto(parent, size, font, role, txt)
+			local t = Instance.new("TextLabel", parent)
+			t.BackgroundTransparency = 1
+			t.Font = font
+			t.TextSize = size
+			t.TextXAlignment = Enum.TextXAlignment.Left
+			t.TextTruncate = Enum.TextTruncate.AtEnd
+			t.Text = txt
+			themed(t, "TextColor3", role)
+			return t
 		end
-		statsCard.Visible = n > 0
+		local function linea(parent, size, pos)
+			local l = Instance.new("Frame", parent)
+			l.Name = "Linea"
+			l.BorderSizePixel = 0
+			l.BackgroundTransparency = 0.4
+			l.Size, l.Position = size, pos
+			themed(l, "BackgroundColor3", "divider")
+			return l
+		end
+		local function quitarNil(lista)                   -- { etiqueta, valor, ... } solo con valor
+			local r = {}
+			for i = 1, lista.n do
+				if lista[i][2] ~= nil then r[#r + 1] = lista[i] end
+			end
+			return r
+		end
+
+		-- Cifras principales
+		local cifras = quitarNil({ n = 3, { "Amigos", data.Friends }, { "Seguidores", data.Followers }, { "Siguiendo", data.Following } })
+		if #cifras > 0 then
+			local card = DS.makeCard(statsScroll, { order = 0 })
+			local fila = Instance.new("Frame", card)
+			fila.Size = UDim2.new(1, 0, 0, 42)
+			fila.BackgroundTransparency = 1
+			for i, c in ipairs(cifras) do
+				local x = (i - 1) / #cifras
+				local sangria = i > 1 and 14 or 0
+				if i > 1 then linea(fila, UDim2.new(0, 1, 1, 0), UDim2.fromScale(x, 0)) end
+				local et = texto(fila, 12, Enum.Font.Gotham, "subtext", c[1])
+				et.Position = UDim2.new(x, sangria, 0, 0)
+				et.Size = UDim2.new(1 / #cifras, -sangria - 8, 0, 16)
+				local val = texto(fila, 20, Enum.Font.GothamBold, "text", tostring(c[2]))
+				val.Position = UDim2.new(x, sangria, 0, 18)
+				val.Size = UDim2.new(1 / #cifras, -sangria - 8, 0, 24)
+			end
+			animateCardIn(card, 0.0)
+		end
+
+		-- Resto de datos
+		local grupo = type(data.PrimaryGroup) == "table" and type(data.PrimaryGroup.group) == "table"
+			and data.PrimaryGroup.group.name or nil
+		local filas = quitarNil({ n = 5,
+			{ "Grupos", data.Groups, "10747373426" },
+			{ "Grupo principal", grupo, "10734951847" },
+			{ "Insignias", data.Badges, "10709769406" },
+			{ "Favoritos", data.Favorites, "10734966248" },
+			{ "Experiencias creadas", data.CreatedGames, "10709782497" },
+		})
+		if #filas > 0 then
+			local ALTO = 34
+			local card = DS.makeCard(statsScroll, { order = 1 })
+			local pad = card:FindFirstChildOfClass("UIPadding")
+			pad.PaddingTop, pad.PaddingBottom = UDim.new(0, 3), UDim.new(0, 3)
+			local caja = Instance.new("Frame", card)
+			caja.Size = UDim2.new(1, 0, 0, ALTO * #filas)
+			caja.BackgroundTransparency = 1
+			for i, f in ipairs(filas) do
+				local fila = Instance.new("Frame", caja)
+				fila.Position = UDim2.fromOffset(0, (i - 1) * ALTO)
+				fila.Size = UDim2.new(1, 0, 0, ALTO)
+				fila.BackgroundTransparency = 1
+				local ico = Instance.new("ImageLabel", fila)
+				ico.AnchorPoint = Vector2.new(0, 0.5)
+				ico.Position = UDim2.fromScale(0, 0.5)
+				ico.Size = UDim2.fromOffset(17, 17)
+				ico.BackgroundTransparency = 1
+				ico.ScaleType = Enum.ScaleType.Fit
+				ico.Image = "rbxassetid://" .. f[3]
+				themed(ico, "ImageColor3", "accent")
+				local et = texto(fila, 13, Enum.Font.Gotham, "subtext", f[1])
+				et.Position = UDim2.fromOffset(28, 0)
+				et.Size = UDim2.new(0.45, -28, 1, 0)
+				local val = texto(fila, 13, Enum.Font.GothamBold, "text", tostring(f[2]))
+				val.TextXAlignment = Enum.TextXAlignment.Right
+				val.Position = UDim2.fromScale(0.45, 0)
+				val.Size = UDim2.fromScale(0.55, 1)
+				if i < #filas then linea(fila, UDim2.new(1, 0, 0, 1), UDim2.new(0, 0, 1, -1)) end
+			end
+			animateCardIn(card, 0.05)
+		end
 	end
 
 	local exportFrame = Instance.new("Frame", statsScroll)
@@ -10340,20 +10256,20 @@ local function render(data, skipEntrance)
 	end)
 
 	-- ---------- PESTAÑA ITEMS (avatar + precio + grupos + badges + RAP) ----------
-	local priceCard = addNoteCard(itemsScroll, "Precio del avatar", "Calculando...", "good")
+	local priceCard = addNoteCard(itemsScroll, "Precio del avatar", "Calculando...")
 	priceCard.LayoutOrder = 1
 
-	local itemsCard = addNoteCard(itemsScroll, "Items equipados", "Cargando...", "accent")
+	local itemsCard = addNoteCard(itemsScroll, "Items equipados", "Cargando...")
 	itemsCard.LayoutOrder = 2
 
-	local groupsCard = addNoteCard(itemsScroll, "Grupos", "Cargando...", "accent")
+	local groupsCard = addNoteCard(itemsScroll, "Grupos", "Cargando...")
 	groupsCard.LayoutOrder = 3
 
-	local badgesCard = addNoteCard(itemsScroll, "Badges recientes", "Cargando...", "accent")
+	local badgesCard = addNoteCard(itemsScroll, "Badges recientes", "Cargando...")
 	badgesCard.LayoutOrder = 4
 
 	local rapCard = addNoteCard(itemsScroll, "RAP (valor limiteds)",
-		"Consultando limiteds...", "warn")
+		"Consultando limiteds...")
 	rapCard.LayoutOrder = 5
 
 	for i, c in ipairs({ priceCard, itemsCard, groupsCard, badgesCard, rapCard }) do
@@ -10453,7 +10369,7 @@ local function render(data, skipEntrance)
 		for _, g in ipairs(groups) do
 			table.insert(lines, "• " .. g.name .. "  —  " .. g.role)
 		end
-		escribir(#groups .. " grupo(s):\n" .. table.concat(lines, "\n")
+		escribir(table.concat(lines, "\n")
 			.. ((descartados > 0) and ("\n" .. descartados .. " entrada(s) descartada(s) por NX Shields.") or ""))
 	end)
 
@@ -10540,7 +10456,9 @@ local function render(data, skipEntrance)
 	end)
 
 	-- ---------- PESTAÑA ANÁLISIS ----------
-	-- TARJETA DE INTEGRIDAD (NX Shields). Va al final de la pestaña (LayoutOrder 6)
+	-- Orden: puntuaciones (1), sus detalles (2 y 3), amigos en común (4), historial de
+	-- usernames (5) e integridad (7).
+	-- TARJETA DE INTEGRIDAD (NX Shields). Va al final de la pestaña (LayoutOrder 7)
 	-- y dice, con el resultado real de las comprobaciones, de qué puede fiarse el usuario.
 	do
 		local st = data._state or "verified"
@@ -10576,7 +10494,7 @@ local function render(data, skipEntrance)
 						.. ". Los datos se muestran sin capa de verificación."
 				end
 			end
-			local integ = addNoteCard(analysisScroll, e[1], cuerpo, e[2])
+			local integ = addNoteCard(analysisScroll, e[1], cuerpo)
 			integ.LayoutOrder = 7
 			animateCardIn(integ, 0.25)
 		end
@@ -10585,9 +10503,9 @@ local function render(data, skipEntrance)
 	-- ---------- USERNAME INTELLIGENCE (historial + cambios entre snapshots) ----------
 	if _G.NXIntel then
 		-- [GUARDA] Un error de render no debe dejar la tarjeta vacía en silencio: se avisa en consola.
-		local okIntel, errIntel = pcall(_G.NXIntel.buildCard, analysisScroll, data, 2)
+		local okIntel, errIntel = pcall(_G.NXIntel.buildCard, analysisScroll, data, 5)
 		if not okIntel then warn("[NXIntel] buildCard falló: " .. tostring(errIntel))
-		elseif errIntel then animateCardIn(errIntel, 0) end   -- sin error, es la tarjeta
+		elseif errIntel then animateCardIn(errIntel, 0.20) end   -- sin error, es la tarjeta
 	end
 
 	-- ¿Hay base suficiente para puntuar? Si faltan 2+ pilares (amigos, badges,
@@ -10598,8 +10516,7 @@ local function render(data, skipEntrance)
 		addNoteCard(analysisScroll,
 			"Puntuaciones",
 			Shield.adv() and ("Faltan datos clave:\n• " .. table.concat(faltantes, "\n• "))
-				or "Vuelve a analizar en un momento para calcularlas.",
-			"accent").LayoutOrder = 1
+				or "Vuelve a analizar en un momento para calcularlas.").LayoutOrder = 1
 		return
 	end
 
@@ -10608,8 +10525,8 @@ local function render(data, skipEntrance)
 	local actScore,   actLvl,   actColor                 = computeActivity(data)
 	local inflScore,  inflLvl,  inflColor                = computeInfluence(data, nil)
 
-	local advCard = DS.makeCard(analysisScroll, {order = 3, title = "Puntuaciones"})
-	animateCardIn(advCard, 0.05)
+	local advCard = DS.makeCard(analysisScroll, {order = 1, title = "Puntuaciones"})
+	animateCardIn(advCard, 0)
 
 	local _, trustFill = addScoreBar(advCard, "Confianza", trustScore, trustLvl, trustColor, 1)
 	local _, actFill = addScoreBar(advCard, "Actividad", actScore, actLvl, actColor, 2)
@@ -10642,7 +10559,7 @@ local function render(data, skipEntrance)
 	summaryLbl.TextWrapped = true
 	summaryLbl.TextXAlignment = Enum.TextXAlignment.Left
 	summaryLbl.TextYAlignment = Enum.TextYAlignment.Top
-	summaryLbl.Text = buildSummary(data, trustScore, trustLvl, altScore, altLvl, inflScore, inflLvl, actLvl)
+	summaryLbl.Text = buildSummary(data, altScore)
 	themed(summaryLbl, "TextColor3", "text")
 
 	-- RAP llega async → recalcula Influencia (usa el RAP cacheado si ya está)
@@ -10658,7 +10575,6 @@ local function render(data, skipEntrance)
 			inflFill.BackgroundColor3 = nc
 			inflVal.Text = string.format("%d/100 · %s (incl. RAP)", ns, nl)
 			inflVal.TextColor3 = nc
-			summaryLbl.Text = buildSummary(data, trustScore, trustLvl, altScore, altLvl, ns, nl, actLvl)
 		end
 	end)
 
@@ -10668,16 +10584,15 @@ local function render(data, skipEntrance)
 		-- Tarjeta colapsable de Confianza (usa DS.makeCard para consistencia visual)
 		do
 			local trustBody = "Puntaje heurístico, no oficial. Desglose:\n• " .. table.concat(trustReasons, "\n• ")
-			local tCard = DS.makeCard(analysisScroll, {order = 4})
-			animateCardIn(tCard, 0.10)
+			local tCard = DS.makeCard(analysisScroll, {order = 2})
+			animateCardIn(tCard, 0.05)
 
-			-- Título con color dinámico (trustColor) — se busca el primer TextLabel si el card no tiene title
 			local tTitle = Instance.new("TextLabel", tCard)
 			tTitle.LayoutOrder = 0; tTitle.Size = UDim2.new(1, 0, 0, 20)
 			tTitle.BackgroundTransparency = 1
 			tTitle.Font = Enum.Font.GothamBold; tTitle.TextSize = DS.text.md
-			tTitle.TextColor3 = trustColor
-			tTitle.Text = "Confianza: " .. trustScore .. "/100  (" .. trustLvl .. ")"
+			themed(tTitle, "TextColor3", "titulo")
+			tTitle.Text = "Detalle de Confianza"
 			tTitle.TextXAlignment = Enum.TextXAlignment.Left
 
 			local tToggle = Instance.new("TextButton", tCard)
@@ -10711,16 +10626,6 @@ local function render(data, skipEntrance)
 
 		-- Tarjeta colapsable de Riesgo ALT (usa DS.makeCard para consistencia visual)
 		do
-			local altContext
-			if altScore >= 61 then
-				altContext = "Esta cuenta presenta varias características comunes en cuentas "
-					.. "secundarias (alt)."
-			elseif altScore >= 41 then
-				altContext = "Señales mixtas: podría ser un alt o una cuenta nueva/poco activa "
-					.. "pero legítima."
-			else
-				altContext = "La cuenta NO muestra patrones típicos de cuenta secundaria."
-			end
 			local altFactorsTxt = (#altSignals == 0)
 				and "Factores detectados:\n(ninguno relevante)"
 				or  ("Factores detectados:\n✓ " .. table.concat(altSignals, "\n✓ "))
@@ -10728,20 +10633,19 @@ local function render(data, skipEntrance)
 			for _, b in ipairs(altBreakdown) do
 				bd[#bd + 1] = string.format("• %s: %d/100 (peso %d%%)", b[1], b[2], b[3])
 			end
-			local altBody = altContext .. "\n\n" .. altFactorsTxt
+			local altBody = altFactorsTxt
 				.. "\n\nDesglose ponderado (riesgo por área):\n" .. table.concat(bd, "\n")
 				.. "\n\nHeurística sobre datos públicos: no prueba que la cuenta sea un alt."
 
-			local aCard = DS.makeCard(analysisScroll, {order = 5})
-			animateCardIn(aCard, 0.15)
+			local aCard = DS.makeCard(analysisScroll, {order = 3})
+			animateCardIn(aCard, 0.10)
 
-			-- Título con color dinámico (altColor)
 			local aTitle = Instance.new("TextLabel", aCard)
 			aTitle.LayoutOrder = 0; aTitle.Size = UDim2.new(1, 0, 0, 20)
 			aTitle.BackgroundTransparency = 1
 			aTitle.Font = Enum.Font.GothamBold; aTitle.TextSize = DS.text.md
-			aTitle.TextColor3 = altColor
-			aTitle.Text = "Riesgo de ALT: " .. altScore .. "/100  (" .. altLvl .. ")"
+			themed(aTitle, "TextColor3", "titulo")
+			aTitle.Text = "Detalle de Riesgo ALT"
 			aTitle.TextXAlignment = Enum.TextXAlignment.Left
 
 			local aToggle = Instance.new("TextButton", aCard)
@@ -10776,10 +10680,9 @@ local function render(data, skipEntrance)
 
 	local mutualCard = addNoteCard(analysisScroll,
 		"Amigos en común",
-		(data.UserId == player.UserId) and "Estás viendo tu propia cuenta." or "Calculando...",
-		"accent")
-	mutualCard.LayoutOrder = 6
-	animateCardIn(mutualCard, 0.20)
+		(data.UserId == player.UserId) and "Estás viendo tu propia cuenta." or "Calculando...")
+	mutualCard.LayoutOrder = 4
+	animateCardIn(mutualCard, 0.15)
 
 	if data.UserId ~= player.UserId then
 		local renderedFor = data.UserId
@@ -10818,8 +10721,109 @@ rerenderCurrent = function()
 end
 
 -- ====================== PESTAÑA AJUSTES (rediseño con DS) ======================
+-- Un título y una tarjeta por grupo; dentro, una fila por ajuste separadas por líneas.
 do
 	local DS = _G.NXDS
+	local GRUPOS = { "Apariencia", "Rendimiento", "Notificaciones", "Análisis", "Privacidad y seguridad" }
+	local tarjetas = {}
+	local A = {}
+	DS.ajustes = A
+
+	local function grupo(n)
+		if not tarjetas[n] then
+			DS.makeSectionHeader(settingsScroll, GRUPOS[n], n * 10)
+			tarjetas[n] = DS.makeCard(settingsScroll, { order = n * 10 + 1 })
+		end
+		return tarjetas[n]
+	end
+
+	-- Fila: título y texto a la izquierda; interruptor a la derecha, a la altura del
+	-- título. Sin onToggle queda el hueco libre para otro control de 'ancho' px.
+	-- 'donde' es el número de grupo o un bloque de sub-opciones.
+	function A.fila(donde, orden, titulo, desc, on, onToggle, ancho)
+		local parent = type(donde) == "number" and grupo(donde) or donde
+		if orden > 1 and parent ~= donde then
+			local l = Instance.new("Frame", parent)
+			l.Name = "Linea"
+			l.LayoutOrder = orden * 10 - 1
+			l.Size = UDim2.new(1, 0, 0, 1)
+			l.BorderSizePixel = 0
+			l.BackgroundTransparency = 0.4
+			themed(l, "BackgroundColor3", "divider")
+		end
+		ancho = ancho or 40
+		local f = Instance.new("Frame", parent)
+		f.LayoutOrder = orden * 10
+		f.Size = UDim2.new(1, 0, 0, 0)
+		f.AutomaticSize = Enum.AutomaticSize.Y
+		f.BackgroundTransparency = 1
+		local col = Instance.new("Frame", f)
+		col.Size = UDim2.new(1, -ancho - 16, 0, 0)
+		col.AutomaticSize = Enum.AutomaticSize.Y
+		col.BackgroundTransparency = 1
+		local lay = Instance.new("UIListLayout", col)
+		lay.SortOrder = Enum.SortOrder.LayoutOrder
+		lay.Padding = UDim.new(0, 2)
+		for i, t in ipairs({ titulo, desc }) do
+			local l = Instance.new("TextLabel", col)
+			l.LayoutOrder = i
+			l.Size = UDim2.new(1, 0, 0, i == 1 and 20 or 0)
+			if i == 2 then l.AutomaticSize = Enum.AutomaticSize.Y; l.TextWrapped = true
+			else l.TextTruncate = Enum.TextTruncate.AtEnd end
+			l.BackgroundTransparency = 1
+			l.Font = i == 1 and Enum.Font.GothamBold or Enum.Font.Gotham
+			l.TextSize = i == 1 and DS.text.md or DS.text.xs
+			l.TextXAlignment = Enum.TextXAlignment.Left
+			l.Text = t
+			themed(l, "TextColor3", i == 1 and "text" or "subtext")
+		end
+		if not onToggle then return f end
+		local sw, setOn = DS._makeSwitch(f, on, onToggle)
+		sw.AnchorPoint = Vector2.new(1, 0)
+		sw.Position = UDim2.fromScale(1, 0)
+		return f, sw, setOn
+	end
+
+	-- Bloque bajo una fila (sub-opciones), con sangría.
+	function A.sub(n, orden, sangria)
+		local f = Instance.new("Frame", grupo(n))
+		f.LayoutOrder = orden * 10 + 1
+		f.Size = UDim2.new(1, 0, 0, 0)
+		f.AutomaticSize = Enum.AutomaticSize.Y
+		f.BackgroundTransparency = 1
+		Instance.new("UIPadding", f).PaddingLeft = UDim.new(0, sangria or 14)
+		local lay = Instance.new("UIListLayout", f)
+		lay.SortOrder = Enum.SortOrder.LayoutOrder
+		lay.Padding = UDim.new(0, 8)
+		return f
+	end
+
+	-- Con el interruptor principal apagado, sus sub-opciones se ven tenues y no responden.
+	local PROPS = { "BackgroundTransparency", "TextTransparency", "Transparency" }
+	local originales = setmetatable({}, { __mode = "k" })
+	function A.activar(bloque, on)
+		local orig = originales[bloque]
+		if not orig then
+			orig = {}
+			originales[bloque] = orig
+			for _, d in ipairs(bloque:GetDescendants()) do
+				local texto = d:IsA("TextLabel") or d:IsA("TextButton") or d:IsA("TextBox")
+				for i, prop in ipairs(PROPS) do
+					local vale = i == 1 and d:IsA("GuiObject") or i == 2 and texto or i == 3 and d:IsA("UIStroke")
+					if vale and d[prop] < 1 then orig[#orig + 1] = { d, prop, d[prop] } end
+				end
+			end
+		end
+		for _, o in ipairs(orig) do o[1][o[2]] = on and o[3] or 1 - (1 - o[3]) * 0.4 end
+		for _, d in ipairs(bloque:GetDescendants()) do
+			if d:IsA("GuiButton") then d.Interactable = on
+			elseif d:IsA("TextBox") then
+				if not on then d:ReleaseFocus() end
+				d.TextEditable = on
+			end
+		end
+	end
+
 	local function titleCase(s)
 		s = tostring(s)
 		return s:sub(1, 1):upper() .. s:sub(2)
@@ -10832,12 +10836,16 @@ do
 	end
 
 	-- Theme selector card
-	local themeCard = DS.makeCard(settingsScroll, {order = 1, title = "Temas", subtitle = "Paleta de color de toda la interfaz. Se aplica al instante."})
+	local themeFila = DS.ajustes.fila(1, 1, "Temas", "Paleta de color de toda la interfaz. Se aplica al instante.", nil, nil, 150)
+	local themeCard = DS.ajustes.sub(1, 1, 0)
 
-	local thInfo = Instance.new("TextLabel", themeCard)
-	thInfo.LayoutOrder = 2; thInfo.Size = UDim2.new(1, 0, 0, 16); thInfo.BackgroundTransparency = 1
-	thInfo.Font = Enum.Font.GothamBold; thInfo.TextSize = DS.text.xs; thInfo.TextColor3 = C.accent
-	thInfo.Text = "ACTIVO  " .. themeLabel(store.theme):upper(); thInfo.TextXAlignment = Enum.TextXAlignment.Left
+	local thInfo = Instance.new("TextLabel", themeFila)     -- tema activo
+	thInfo.AnchorPoint = Vector2.new(1, 0)
+	thInfo.Position = UDim2.fromScale(1, 0)
+	thInfo.Size = UDim2.new(0, 150, 0, 20); thInfo.BackgroundTransparency = 1
+	thInfo.Font = Enum.Font.GothamBold; thInfo.TextSize = DS.text.sm
+	thInfo.Text = themeLabel(store.theme); thInfo.TextXAlignment = Enum.TextXAlignment.Right
+	thInfo.TextTruncate = Enum.TextTruncate.AtEnd
 	themed(thInfo, "TextColor3", "accent")
 
 	local function sectionLabel(order, txt)
@@ -10960,7 +10968,7 @@ do
 		table.insert(themeButtons, tb)
 		tb.MouseButton1Click:Connect(function()
 			setTheme(tn)
-			thInfo.Text = "ACTIVO  " .. themeLabel(tn):upper()
+			thInfo.Text = themeLabel(tn)
 			paintThemeButtons()
 		end)
 	end
@@ -11043,10 +11051,9 @@ do
 	paintThemeButtons()
 
 	-- NX Head Tags toggle
-	DS.makeToggleRow(settingsScroll,
-		"NX Head Tags",
+	DS.ajustes.fila(1, 3, "NX Head Tags",
 		"Muestra/oculta los tags de todos los jugadores. Para ocultar solo el tuyo, usa el interruptor de tu tag.",
-		store.headTags ~= false, 2, function(on)
+		store.headTags ~= false, function(on)
 			store.headTags = on
 			saveStore()
 			if _G.NXHeadTags then
@@ -11055,17 +11062,17 @@ do
 		end)
 
 	-- Animations toggle
-	DS.makeToggleRow(settingsScroll,
-		"Animaciones",
+	DS.ajustes.fila(1, 2, "Animaciones",
 		"Transiciones y efectos de la interfaz (y el brillo de los head tags).",
-		store.animations ~= false, 3, function(on)
+		store.animations ~= false, function(on)
 			store.animations = on
 			saveStore()
 			setAnimationsEnabled(on)
 		end)
 
 	-- NX Shields card (keeps manual switch logic for verification feedback)
-	local shCard = DS.makeCard(settingsScroll, {order = 4, title = "NX Shields", subtitle = "Verificación de APIs y datos antes de mostrarlos."})
+	DS.ajustes.fila(5, 1, "NX Shields", "Verificación de APIs y datos antes de mostrarlos.")
+	local shCard = DS.ajustes.sub(5, 1)
 
 	local function filaProteccion(orden, nombre, clave)
 		local fila = Instance.new("Frame", shCard)
@@ -11145,10 +11152,9 @@ end
 -- ====================== AJUSTES · MODO AVANZADO ======================
 do
 	local DS = _G.NXDS
-	DS.makeToggleRow(settingsScroll,
-		"Modo avanzado",
+	DS.ajustes.fila(4, 2, "Modo avanzado",
 		"Desgloses del modelo, detalle de integridad, identificadores, recolección profunda y estado por fuente en Huella.",
-		store.advanced == true, 5, function(on)
+		store.advanced == true, function(on)
 			store.advanced = on
 			saveStore()
 			-- render() ya resetea Huella; un segundo reset la reconstruía dos
@@ -11161,10 +11167,9 @@ end
 -- ====================== AJUSTES · MODO OPSEC ======================
 do
 	local DS = _G.NXDS
-	DS.makeToggleRow(settingsScroll,
-		"Modo OPSEC",
+	DS.ajustes.fila(5, 2, "Modo OPSEC",
 		"Consultas a Roblox por el worker primero y nunca con la sesión del cliente. Más privado; puede ser algo más lento. Si el worker falla se consulta directo y se avisa.",
-		store.opsec ~= false, 5, function(on)
+		store.opsec ~= false, function(on)
 			store.opsec = on
 			saveStore()
 			_G._NXHttp.cache = {}; _G._NXHttp.n = 0; _G._NXHttp.bytes = 0   -- no reutilizar respuestas del otro modo
@@ -11187,25 +11192,32 @@ do
 		return (pcall(setfpscap, cap))
 	end
 
-	local _, sw, setOn, _, estado
-	_, sw, setOn, _, estado = DS.makeToggleRow(settingsScroll,
-		"Desbloquear FPS",
+	local fila, _, setOn, estado
+	fila, _, setOn = DS.ajustes.fila(2, 1, "Desbloquear FPS",
 		"Quita el límite de FPS. Puede subir el consumo y la temperatura del equipo. Al apagarlo vuelve el límite de Roblox.",
-		soportado and store.fpsUnlock == true, 3, function(on)
+		soportado and store.fpsUnlock == true, function(on)
+			estado.Text = ""
 			if not aplicar(on) then
 				on = false
 				setOn(false, false)
-				estado.Text = "Falló"; estado.TextColor3 = C.bad
+				estado.Text = "Falló"
 			end
 			store.fpsUnlock = on
 			saveStore()
 		end)
 
+	estado = Instance.new("TextLabel", fila)               -- solo dice algo si no se pudo aplicar
+	estado.AnchorPoint = Vector2.new(1, 0)
+	estado.Position = UDim2.new(1, -50, 0, 0)
+	estado.Size = UDim2.fromOffset(110, 20)
+	estado.BackgroundTransparency = 1
+	estado.Font = Enum.Font.GothamBold; estado.TextSize = DS.text.xs
+	estado.TextXAlignment = Enum.TextXAlignment.Right
+	estado.Text = soportado and "" or "No disponible"
+	themed(estado, "TextColor3", soportado and "bad" or "subtext")
+
 	if not soportado then
-		sw.Interactable = false
-		local function pintar() estado.Text = "No disponible"; estado.TextColor3 = C.subtext end
-		pintar()
-		onRepaint(pintar)
+		DS.ajustes.activar(fila, false)
 	elseif store.fpsUnlock == true then
 		aplicar(true)
 	end
@@ -11214,15 +11226,16 @@ end
 -- ====================== AJUSTES · NOTIFICACIÓN DE BIENVENIDA ======================
 do
 	local DS, B = _G.NXDS, _G.NXBienvenida
-	local card = DS.makeToggleRow(settingsScroll,
-		"Notificación de bienvenida",
+	local sub
+	DS.ajustes.fila(3, 1, "Notificación de bienvenida",
 		"Saludo al iniciar. Escribe el nombre que quieres ver o déjalo vacío para usar tu DisplayName. No cambia tu nombre en Roblox.",
-		store.welcomeOn ~= false, 3, function(on)
+		store.welcomeOn ~= false, function(on)
 			store.welcomeOn = on
 			saveStore()
+			DS.ajustes.activar(sub, on)
 		end)
-	local fila = Instance.new("Frame", card)
-	fila.LayoutOrder = 3
+	sub = DS.ajustes.sub(3, 1)
+	local fila = Instance.new("Frame", sub)
 	fila.Size = UDim2.new(1, 0, 0, DS.h.button)
 	fila.BackgroundTransparency = 1
 
@@ -11266,31 +11279,68 @@ do
 		guardar()
 		B.mostrar()
 	end)
+	DS.ajustes.activar(sub, store.welcomeOn ~= false)
 end
 
 -- ====================== AJUSTES · ANÁLISIS RÁPIDO (tecla y notificación) ======================
 do
 	local DS = _G.NXDS
-	local card = DS.makeCard(settingsScroll, { order = 3, title = "Tecla de análisis rápido",
-		subtitle = "Analiza a la persona más cercana. Pulsa el botón y después la tecla que quieras. Un clic cancela." })
-	local boton = DS.makeButton(card, "", "primary", { size = UDim2.new(1, 0, 0, DS.h.button) })
-	boton.LayoutOrder = 3
+	local boton, sub, acabar
+	-- Apagado, la tecla no hace nada y sus opciones quedan tenues.
+	local function opciones(on) DS.ajustes.activar(sub, on) end
+	DS.ajustes.fila(4, 1, "Análisis rápido",
+		"Una tecla analiza a la persona más cercana. Apágalo para desactivarla.",
+		store.quickAnalyze ~= false, function(on)
+			store.quickAnalyze = on
+			saveStore()
+			if not on then acabar() end                   -- por si estaba esperando una tecla
+			opciones(on)
+		end)
+	sub = DS.ajustes.sub(4, 1)
+	DS.ajustes.fila(sub, 2, "Mostrar notificación",
+		"Aviso superior con el progreso. Si lo apagas, la tecla sigue funcionando sin avisar.",
+		store.analyzeNotify ~= false, function(on)
+			store.analyzeNotify = on
+			saveStore()
+		end)
+
+	local filaTecla = DS.ajustes.fila(sub, 1, "Tecla",
+		"Pulsa el botón y después la tecla que quieras. Retroceso la quita; un clic cancela.", nil, nil, 160)
+	boton = DS.makeButton(filaTecla, "", "primary", { size = UDim2.fromOffset(160, 28) })
+	boton.AnchorPoint = Vector2.new(1, 0)
+	boton.Position = UDim2.fromScale(1, 0)
+	boton.TextSize = DS.text.sm
+	boton.AutoLocalize = false
+	do
+		local pad = boton:FindFirstChildOfClass("UIPadding")
+		pad.PaddingLeft, pad.PaddingRight = UDim.new(0, 8), UDim.new(0, 8)
+	end
 	-- Teclas que ya usan Roblox o el Analyzer.
 	local RESERVADAS = {}
 	for _, n in ipairs({ "Unknown", "W", "A", "S", "D", "Space", "Up", "Down", "Left", "Right", "Tab", "Return", "Slash",
 		"Backspace", "LeftControl", "RightControl", "LeftShift", "LeftAlt", "RightAlt", "LeftSuper", "RightSuper",
 		"BackSlash", "F9", "F11", "F12", HIDE_KEY.Name }) do RESERVADAS[n] = true end
 
+	-- GetStringForKeyCode solo se usa para signos de un carácter; el resto sale del
+	-- nombre de la tecla.
+	local NOMBRES = { Insert = "Insertar", Delete = "Suprimir", Home = "Inicio", End = "Fin", PageUp = "Re Pág",
+		PageDown = "Av Pág", CapsLock = "Bloq Mayús", RightShift = "Shift derecho", One = "1", Two = "2", Three = "3",
+		Four = "4", Five = "5", Six = "6", Seven = "7", Eight = "8", Nine = "9", Zero = "0" }
 	local function nombreTecla()
 		local k = NXWin.teclaAnalisis()
+		if not k then return "Agregar Keybind" end
+		local n = k.Name
+		if #n == 1 or n:match("^F%d+$") then return n end
+		if NOMBRES[n] then return NOMBRES[n] end
 		local ok, t = pcall(function() return UserInputService:GetStringForKeyCode(k) end)
-		return ok and type(t) == "string" and t:match("%S") and t:upper() or k.Name
+		if ok and type(t) == "string" and t:match("%S") and utf8.len(t) == 1 then return t end
+		return (n:gsub("^Keypad", "Num "):gsub("(%l)(%u)", "%1 %2"))
 	end
-	local function pintar() boton.Text = "Tecla actual: " .. nombreTecla() end
+	local function pintar() boton.Text = nombreTecla() end
 	pintar()
 
 	local conn, turno = nil, 0
-	local function acabar(texto)
+	function acabar(texto)
 		if conn then conn:Disconnect(); conn = nil end
 		turno = turno + 1
 		local mio = turno
@@ -11313,7 +11363,8 @@ do
 				or input.KeyCode == Enum.KeyCode.Escape then acabar(); return end
 			if input.UserInputType ~= Enum.UserInputType.Keyboard then return end
 			local n = input.KeyCode.Name
-			if RESERVADAS[n] then acabar("Esa tecla ya está en uso. Elige otra."); return end
+			if n == "Backspace" then store.analyzeKey = ""; saveStore(); acabar(); return end
+			if RESERVADAS[n] then acabar("Ya está en uso"); return end
 			store.analyzeKey = n
 			saveStore()
 			acabar()
@@ -11321,13 +11372,7 @@ do
 		task.delay(8, function() if conn and turno == mio then acabar() end end)
 	end)
 
-	DS.makeToggleRow(settingsScroll,
-		"Notificación de análisis rápido",
-		"Aviso superior con el progreso al analizar con la tecla. Si lo apagas, la tecla sigue funcionando sin avisar.",
-		store.analyzeNotify ~= false, 3, function(on)
-			store.analyzeNotify = on
-			saveStore()
-		end)
+	opciones(store.quickAnalyze ~= false)
 end
 
 do
@@ -11566,7 +11611,7 @@ local function buildAdminPanel()
 		hdr.TextSize              = 16; hdr.TextColor3 = C.accent
 		hdr.Text                  = "NX Control Center  v" .. NXCore.getVersion()
 		hdr.TextXAlignment        = Enum.TextXAlignment.Left
-		themed(hdr, "TextColor3", "accent")
+		themed(hdr, "TextColor3", "titulo")
 
 		-- Grid 2×2 de stats
 		local grid = Instance.new("Frame", sf)
@@ -11589,7 +11634,7 @@ local function buildAdminPanel()
 		stTitle.BackgroundTransparency = 1; stTitle.Font = Enum.Font.GothamBold
 		stTitle.TextSize = 13; stTitle.TextColor3 = C.accent
 		stTitle.Text = "Archivos remotos"; stTitle.TextXAlignment = Enum.TextXAlignment.Left
-		themed(stTitle, "TextColor3", "accent")
+		themed(stTitle, "TextColor3", "titulo")
 
 		for i, f in ipairs({ {"warnings.json","warnings"}, {"permissions.json","permissions"} }) do
 			local ok = not d.failed[f[2]]
@@ -11628,7 +11673,7 @@ local function buildAdminPanel()
 		pTitle.TextSize = 13; pTitle.TextColor3 = C.accent
 		pTitle.Text = "Tus permisos  (" .. player.DisplayName .. ")"
 		pTitle.TextXAlignment = Enum.TextXAlignment.Left
-		themed(pTitle, "TextColor3", "accent")
+		themed(pTitle, "TextColor3", "titulo")
 
 		for i, pDef in ipairs({
 			{"admin","Administrador"},{"canWarn","Puede advertir"},
@@ -11657,7 +11702,7 @@ local function buildAdminPanel()
 		local hdr = Instance.new("TextLabel", sf)
 		hdr.LayoutOrder = 0; hdr.Size = UDim2.new(1,-4,0,24)
 		hdr.BackgroundTransparency = 1; hdr.Font = Enum.Font.GothamBold
-		hdr.TextSize = 14; hdr.TextColor3 = C.warn
+		hdr.TextSize = 14; themed(hdr, "TextColor3", "titulo")
 		hdr.Text = "Advertencias  (" .. NXCore.countOf("warnings") .. ")"
 		hdr.TextXAlignment = Enum.TextXAlignment.Left
 
@@ -11681,7 +11726,7 @@ local function buildAdminPanel()
 		hdr.TextSize = 14; hdr.TextColor3 = C.accent
 		hdr.Text = "Tags NX  (" .. NXCore.countTags() .. ")"
 		hdr.TextXAlignment = Enum.TextXAlignment.Left
-		themed(hdr, "TextColor3", "accent")
+		themed(hdr, "TextColor3", "titulo")
 
 		tRow(sf, {"UserId", "Tag", "Prioridad", "Color"}, true, 1)
 		local rOrder = 2
@@ -11710,7 +11755,7 @@ local function buildAdminPanel()
 		hdr.TextSize = 14; hdr.TextColor3 = C.accent
 		hdr.Text = "Permisos  (" .. NXCore.countOf("permissions") .. ")"
 		hdr.TextXAlignment = Enum.TextXAlignment.Left
-		themed(hdr, "TextColor3", "accent")
+		themed(hdr, "TextColor3", "titulo")
 
 		tRow(sf, {"UserId", "Admin", "Advertir", "Tags", "Beta"}, true, 1)
 		local rOrder = 2
@@ -12238,7 +12283,7 @@ do
 		h.BackgroundTransparency = 1
 		h.Font = Enum.Font.GothamBold; h.TextSize = 14; h.TextColor3 = C.accent
 		h.Text = titulo; h.TextXAlignment = Enum.TextXAlignment.Left
-		themed(h, "TextColor3", "accent")
+		themed(h, "TextColor3", "titulo")
 
 		if subtitulo then
 			local s = Instance.new("TextLabel", card)
@@ -12484,16 +12529,16 @@ do
 		-- Solo URLs formadas con IDs que devolvió la API. Sin ID no hay fila.
 		local enlaces = {}
 		local cLin = tarjeta(0, "Enlaces", "Páginas públicas asociadas a esta cuenta.")
-		local function enlace(parent, orden, titulo, url)
-			enlaces[#enlaces + 1] = titulo .. ": " .. url
+		local function enlace(parent, orden, titulo, url, soloInforme)
+			enlaces[#enlaces + 1] = titulo .. (soloInforme or "") .. ": " .. url
 			filaEnlace(parent, orden, titulo, (url:gsub("^https://", "")), url)
 		end
 		enlace(cLin, 2, "Perfil de Roblox", data.ProfileUrl)
 		enlace(cLin, 3, "Rolimon's", "https://www.rolimons.com/player/" .. tostring(uid))
 		local grupo = type(data.PrimaryGroup) == "table" and data.PrimaryGroup.group or nil
 		if type(grupo) == "table" and tonumber(grupo.id or nil) then
-			enlace(cLin, 4, "Grupo primario · " .. tostring(grupo.name or "?"),
-				string.format("https://www.roblox.com/communities/%d", grupo.id))
+			enlace(cLin, 4, "Grupo principal",
+				string.format("https://www.roblox.com/communities/%d", grupo.id), " · " .. tostring(grupo.name or "?"))
 		end
 		conJuegos(data, function(lista, parcial)
 			if miGen ~= gen or not cLin.Parent or not lista or not lista[1] then return end
@@ -12505,7 +12550,7 @@ do
 			end)
 		end)
 
-		-- Nombres previos: solo para el informe (la lista se ve en Perfil).
+		-- Nombres previos: solo para el informe (la lista se ve en Análisis).
 		if _G.NXPlus and type(_G.NXPlus.nombres) == "function" then
 			_G.NXPlus.nombres(data, function(lista)
 				if miGen == gen then res.nombres = { datos = lista } end
@@ -12529,14 +12574,14 @@ do
 			if grupo then
 				crudo(4, "ID grupo primario", grupo.id)
 			end
-			crudo(5, "Estado NX Shields", data._state)
 
 			-- ── 3) RECOLECCIÓN PROFUNDA ────────────────────────────────────
 			local cRec = tarjeta(2, "Recolección profunda",
 				"Listas completas. Fechas y visitas tal como las da Roblox.")
 
-			local lBadges = fila(cRec, 2, "Badges (total)")
-			comprobar(miGen, lBadges, "badgesTotal", function()
+			-- Un total exacto ya está en Estadísticas: aquí solo se cuenta si falta o es "N+".
+			if tonumber(data.Badges) then res.badgesTotal = { texto = tostring(data.Badges) }
+			else comprobar(miGen, fila(cRec, 2, "Badges (total)"), "badgesTotal", function()
 				if data._badgesSinPermiso then return "nd", "Roblox exige iniciar sesión" end
 				-- Pagina con cursor hasta 10 páginas (1000 badges).
 				local n, cur = 0, nil
@@ -12555,16 +12600,16 @@ do
 					if not cur or cur == "" then return (n > 0) and "si" or "no", tostring(n) end
 				end
 				return "si", n .. "+ (límite 1000)"
-			end)
+			end) end
 
-			local lExp = fila(cRec, 3, "Experiencias públicas")
+			local lExp = not tonumber(data.CreatedGames) and fila(cRec, 3, "Experiencias públicas") or nil
 			local lVis = fila(cRec, 4, "Visitas sumadas")
 			local lAct = fila(cRec, 5, "Última actualización")
 			conJuegos(data, function(lista, parcial, st)
 				if miGen ~= gen or not cRec.Parent then return end
 				if not lista then
 					local motivo = tonumber(st) and ("No disponible (HTTP " .. tonumber(st) .. ")") or "No disponible"
-					for _, l in ipairs({ lExp, lVis, lAct }) do marcar(l, "nd", motivo) end
+					marcar(lExp, "nd", motivo); marcar(lVis, "nd", motivo); marcar(lAct, "nd", motivo)
 					res.juegos = { texto = motivo }
 					return
 				end
@@ -12583,7 +12628,7 @@ do
 				marcar(lExp, parcial and "nd" or "si", #lista .. cola)
 				marcar(lVis, parcial and "nd" or "si", miles(suma) .. cola)
 				marcar(lAct, ultima ~= "" and "si" or "nd", ultima ~= "" and ultima or nil)
-				res.juegos = { texto = lExp.Text .. " · " .. lVis.Text .. " visitas · act. " .. lAct.Text, datos = lista }
+				res.juegos = { texto = #lista .. cola .. " · " .. lVis.Text .. " visitas · act. " .. lAct.Text, datos = lista }
 
 				bloqueAsync(cRec, 6, function(caja)
 					for i = 1, math.min(#lista, 5) do
@@ -12779,7 +12824,7 @@ _G.NXAnalyze = function(input, source)
 end
 
 -- ====================== ANÁLISIS RÁPIDO: tecla (R por defecto) → persona más cercana ======================
--- La tecla y la notificación se cambian en Ajustes (store.analyzeKey / store.analyzeNotify).
+-- Se apaga y se configura en Ajustes (store.quickAnalyze / analyzeKey / analyzeNotify).
 do
 	local function posicion(plr)
 		local ok, p = pcall(function() return plr.Character:GetPivot().Position end)
@@ -12804,6 +12849,7 @@ do
 		return _G.NXBienvenida.progreso(plr, texto)
 	end
 	track(UserInputService.InputBegan:Connect(function(input, processed)
+		if store.quickAnalyze == false then return end
 		if input.KeyCode ~= NXWin.teclaAnalisis() or processed or NXWin.capturando then return end
 		if UserInputService:GetFocusedTextBox() or _G.NXEntrada.activa or _G.NXEntrada.cerrando then return end
 		if UserInputService:IsKeyDown(Enum.KeyCode.LeftControl) or UserInputService:IsKeyDown(Enum.KeyCode.RightControl) then return end
@@ -14137,9 +14183,20 @@ do
 		{ "Añadido", {
 			"Pestaña Novedades, unida a la ventana, en cada actualización.",
 			"Actividad del jugador si está en tu servidor o es tu amigo.",
+			"Interruptor para apagar el análisis rápido, en Ajustes.",
 		} },
 		{ "Modificado", {
+			"Aspecto de cristal con relieve en las ventanas y la barra superior.",
+			"Títulos de categoría con un solo color, según la paleta.",
+			"Ajustes agrupados por secciones, con los interruptores a la derecha.",
+			"Estadísticas con las cifras principales arriba y filas con iconos.",
+			"Perfil: etiqueta junto al nombre, anillo de estado y tiempo en el servidor.",
+			"Cada dato sale una sola vez: sin repetidos entre secciones.",
+			"El historial de nombres está solo en Análisis.",
+			"Análisis muestra primero las puntuaciones.",
+			"Lista de jugadores en orden alfabético.",
 			"Notificaciones con el mismo fondo que los menús.",
+			"Roblox ya no traduce por su cuenta los textos del Analyzer.",
 			"\"Probar\" respeta el interruptor de la bienvenida.",
 			"Los datos que Roblox no da se ocultan, sin avisos.",
 			"Consultas más estables si Roblox o el worker fallan.",
@@ -14255,7 +14312,12 @@ do
 		-- Fondo de la ventana: su color y, en los temas con imagen, el mismo trozo de
 		-- imagen que queda justo debajo.
 		local fondo = pieza("CanvasGroup", "Fondo", 1)
-		themed(fondo, "BackgroundColor3", "bg")
+		fondo.BackgroundColor3 = Color3.new()             -- la sombra que la ventana tiene detrás
+		fondo.BackgroundTransparency = 0.6
+		local tinte = Instance.new("Frame", fondo)
+		tinte.Size = UDim2.fromScale(1, 1)
+		tinte.BorderSizePixel = 0
+		themed(tinte, "BackgroundColor3", "bg")
 		local imagen = Instance.new("ImageLabel", fondo)
 		imagen.BackgroundTransparency = 1
 		imagen.ScaleType = Enum.ScaleType.Crop
@@ -14284,7 +14346,10 @@ do
 			neon.Enabled = neonMain ~= nil and neonMain.Enabled
 			if neonMain then neon.Color, neon.Rotation = neonMain.Color, neonMain.Rotation end
 			imagen.Visible = fondoMain ~= nil and fondoMain.Visible
-			if fondoMain then imagen.Image = fondoMain.Image end
+			tinte.BackgroundTransparency = main.BackgroundTransparency
+			if fondoMain then
+				imagen.Image, imagen.ImageTransparency = fondoMain.Image, fondoMain.ImageTransparency
+			end
 			return nil
 		end
 
@@ -14973,6 +15038,7 @@ Animations.luxe = {
         -- Tags SOLO en blanco y negro (decisión de diseño): no se usa el color del rol.
         local acento = Color3.fromRGB(255, 255, 255)
         local billboard = Instance.new("BillboardGui")
+        billboard.AutoLocalize = false
         billboard.Name          = "NXHeadTag_" .. player.UserId
         billboard.Size          = UDim2.fromOffset(360, 90)
         billboard.StudsOffset   = Vector3.new(0, CONFIG.STUDS_OFFSET_Y + (tag.priority or 0) * 0.003 + (isOwn and 0.01 or 0), 0)
@@ -16154,7 +16220,7 @@ end
 		for _, d in ipairs(main:GetDescendants()) do
 			if d:IsA("TextButton") then
 				if PRISM.ripple then pcall(attachRipple, d) end
-			elseif d:IsA("UIGradient") and d.Parent:IsA("UIStroke")
+			elseif d:IsA("UIGradient") and d.Name ~= "NXBisel" and d.Parent:IsA("UIStroke")
 				and not (d:IsDescendantOf(profilePage) or d:IsDescendantOf(statsPage)
 					or d:IsDescendantOf(itemsPage) or d:IsDescendantOf(analysisPage)) then
 				table.insert(strokeGrads, d)
@@ -16249,9 +16315,15 @@ end)()
 		local hs = Instance.new("UIStroke", hud)
 		hs.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
 		-- Mismo borde que la ventana. Sin Color el trazo era negro y tapaba el degradado.
+		local relieve = Instance.new("UIGradient", hud)
+		relieve.Rotation = 90
 		local function pintarMarco()
 			local glow = _G.NXTheme and _G.NXTheme.isGlow and _G.NXTheme.isGlow()
-			hud.BackgroundTransparency = glow and 0.3 or 0.1
+			-- Relieve: más clara arriba y más oscura abajo.
+			hud.BackgroundTransparency = _G.NXDS.VIDRIO.barra
+			hud.BackgroundColor3 = _G.NXDS.lighten(C.bg, 0.08)
+			local clara = (C.bg.R + C.bg.G + C.bg.B) / 3 > 0.5
+			relieve.Color = ColorSequence.new(Color3.new(1, 1, 1), Color3.fromRGB(1, 1, 1):Lerp(Color3.new(1, 1, 1), clara and 0.86 or 0.5))
 			hs.Color        = glow and C.accent or C.border
 			hs.Transparency = glow and 0.15 or 0.5
 			hs.Thickness    = glow and 1.8 or 1
@@ -16919,6 +16991,7 @@ end)()
 			-- ── Capa propia, por encima de TODO (su propio ScreenGui) ──
 			local sg = Instance.new("ScreenGui")
 			sg.Name = SPLASH_NAME
+			sg.AutoLocalize = false
 			sg.ResetOnSpawn = false
 			sg.IgnoreGuiInset = true
 			sg.DisplayOrder = _G.NXCapa.TOPE
@@ -17125,8 +17198,8 @@ end)()
 -- ║   PRISM BOARD  ·  lista de jugadores propia (sustituye a la nativa)  ║
 -- ╠══════════════════════════════════════════════════════════════════════╣
 -- ║  Solo cambia la presentación: lee los mismos datos que la nativa      ║
--- ║  (Players, Teams y leaderstats) y ordena igual (stat principal de     ║
--- ║  mayor a menor, luego nombre). Añade "Analyze" en cada fila.          ║
+-- ║  (Players, Teams y leaderstats), pero en orden alfabético; pulsar una  ║
+-- ║  stat de la cabecera ordena por ella. Añade "Analyze" en cada fila.   ║
 -- ║  La nativa vuelve al cerrar el Analyzer o en modo discreto, y si el   ║
 -- ║  juego la tiene oculta, esta tampoco sale. IIFE: scope propio.        ║
 -- ╚══════════════════════════════════════════════════════════════════════╝
@@ -17178,7 +17251,13 @@ end)()
 
 	local ordenPor, ascendente = nil, false               -- columna elegida al pulsar la cabecera
 
-	-- Números primero (mayor a menor), luego textos, luego sin dato; empate por nombre.
+	-- Nombre visible sin mayúsculas ni tildes, para que "Ángel" vaya con la A.
+	local function claveNombre(txt)
+		local ok, nfd = pcall(utf8.nfdnormalize, txt)
+		return ((ok and nfd or txt):gsub("[\204\205][\128-\191]", ""):lower())
+	end
+
+	-- Sin stat elegida (main = nil) manda el nombre. Con ella: números, textos y sin dato.
 	local function ordenJugadores(a, b)
 		local na, nb = numero(a.main), numero(b.main)
 		local ca = na and 1 or (a.main ~= nil and 2 or 3)
@@ -17189,13 +17268,14 @@ end)()
 			return na > nb
 		end
 		if ca == 2 and tostring(a.main) ~= tostring(b.main) then return tostring(a.main) > tostring(b.main) end
-		return a.name:upper() < b.name:upper()
+		if a.clave ~= b.clave then return a.clave < b.clave end
+		return a.name:lower() < b.name:lower()
 	end
 
 	local function ordenEquipos(a, b)
 		if a.neutral ~= b.neutral then return b.neutral end
 		if a.total ~= b.total then return a.total > b.total end
-		return a.name < b.name
+		return claveNombre(a.name) < claveNombre(b.name)
 	end
 
 	local function formato(v)
@@ -17219,6 +17299,7 @@ end)()
 	-- ── 2) VENTANA ───────────────────────────────────────────────────────
 	local board = Instance.new("ScreenGui")
 	board.Name = "PrismBoard"
+	board.AutoLocalize = false
 	board.ResetOnSpawn = false
 	board.IgnoreGuiInset = true
 	board.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
@@ -17265,9 +17346,10 @@ end)()
 		f.ZIndex = capa
 		f.AnchorPoint = Vector2.new(1, 0)
 		f.BorderSizePixel = 0
-		f.BackgroundTransparency = 0.1
+		f.BackgroundTransparency = DS.VIDRIO.tabla
 		themed(f, "BackgroundColor3", "bg")
 		Instance.new("UICorner", f).CornerRadius = UDim.new(0, 10)
+		DS.vidrio(f, 10)
 		local borde = Instance.new("UIStroke", f)
 		borde.Transparency = 0.6
 		themed(borde, "Color", "border")
@@ -17665,7 +17747,7 @@ end)()
 		avisos.Position = UDim2.new(1, -16, 0, y)
 		avisos.Size = UDim2.new(0, avisos.Size.X.Offset, 1, -(y + 16))
 	end
-	-- Pulsar una stat de la cabecera ordena por ella: mayor → menor → orden normal.
+	-- Pulsar una stat de la cabecera ordena por ella: mayor → menor → alfabético.
 	local statsVis = {}
 	local function cabeceraOrdenable(i)
 		local l = cabeceraCols[i]
@@ -17689,7 +17771,8 @@ end)()
 		local porNombre, stats, jugadores = {}, {}, {}
 		for plr, rec in pairs(filas) do
 			local vals, defs = leerStats(plr)
-			jugadores[#jugadores + 1] = { plr = plr, rec = rec, vals = vals, name = plr.Name }
+			jugadores[#jugadores + 1] = { plr = plr, rec = rec, vals = vals, name = plr.Name,
+				clave = claveNombre(plr.DisplayName) }
 			for _, d in ipairs(defs) do
 				local g = porNombre[d.name]
 				if not g then
@@ -17706,8 +17789,9 @@ end)()
 		table.clear(statsVis)
 		for i = 1, nStats do statsVis[i] = stats[i].name end
 		if ordenPor and not table.find(statsVis, ordenPor) then ordenPor, ascendente = nil, false end
-		local principal = ordenPor or statsVis[1]
-		for _, j in ipairs(jugadores) do j.main = principal and j.vals[principal] end
+		if ordenPor then
+			for _, j in ipairs(jugadores) do j.main = j.vals[ordenPor] end
+		end
 		table.sort(jugadores, ordenJugadores)
 
 		-- tamaño y sitio: bajo la barra HUD, con su mismo margen derecho
@@ -18085,6 +18169,7 @@ end)()
 
 	local gui = Instance.new("ScreenGui")
 	gui.Name = "ListaJugadoresModerna"
+	gui.AutoLocalize = false
 	gui.ResetOnSpawn = false
 	gui.IgnoreGuiInset = true
 	gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
@@ -18158,13 +18243,13 @@ end)()
 			local isGlow = nxt and nxt.isGlow and nxt.isGlow()
 
 			if isGlow then
-				ventana.BackgroundTransparency = 0.18
+				ventana.BackgroundTransparency = _G.NXDS.VIDRIO.lista / 0.4
 				if not lbg then
 					lbg = Instance.new("ImageLabel")
 					lbg.Name = "ArcticBgLista"
 					lbg.Size = UDim2.fromScale(1, 1)
 					lbg.BackgroundTransparency = 1
-					lbg.ImageTransparency = 0.15
+					lbg.ImageTransparency = 0.4
 					lbg.ScaleType = Enum.ScaleType.Crop
 					lbg.ZIndex = 0
 					lbg.Parent = ventana
@@ -18183,7 +18268,7 @@ end)()
 					lbg.Image = _G.NXIcons[iconKey]
 				end
 			else
-				ventana.BackgroundTransparency = 0
+				ventana.BackgroundTransparency = _G.NXDS.VIDRIO.lista
 				if lbg then
 					lbg.Visible = false
 				end
@@ -18192,6 +18277,7 @@ end)()
 
 		applyGlow()
 		onPrepaint(applyGlow)
+		_G.NXDS.vidrio(ventana, 12)
 	end
 
 	local borde = Instance.new("UIStroke", ventana)
@@ -18983,7 +19069,7 @@ end)()
 				Scale = 1,
 			}):Play()
 			local nxt = _G.NXTheme
-			local glassT = (nxt and nxt.isGlow and nxt.isGlow()) and 0.35 or 0
+			local glassT = (nxt and nxt.isGlow and nxt.isGlow()) and 0.35 or 0.25
 			TweenService:Create(tarjeta, TweenInfo.new(0.40, Enum.EasingStyle.Quint, Enum.EasingDirection.Out), {
 				BackgroundTransparency = glassT,
 			}):Play()
@@ -19029,7 +19115,7 @@ end)()
 			local function applyCardGlass()
 				local nxt = _G.NXTheme
 				local isGlow = nxt and nxt.isGlow and nxt.isGlow()
-				tarjeta.BackgroundTransparency = isGlow and 0.35 or 0
+				tarjeta.BackgroundTransparency = isGlow and 0.35 or 0.25
 			end
 			applyCardGlass()
 			local stop = onPrepaint(applyCardGlass)
@@ -19053,7 +19139,8 @@ end)()
 						NumberSequenceKeypoint.new(1, 1),
 					})
 				else
-					grad.Transparency = NumberSequence.new(1)
+					grad.Color = ColorSequence.new(Color3.new(1, 1, 1))
+					grad.Transparency = NumberSequence.new(0, 0.5)
 				end
 			end
 			applyGrad()
@@ -19064,35 +19151,6 @@ end)()
 		tStroke.Thickness = 1; tStroke.Transparency = 0.6
 		tStroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
 		pthemed(tStroke, "Color", "border")
-		local cardGlowGrad
-		do
-			local function applyStrokeGlow()
-				local nxt = _G.NXTheme
-				local isGlow = nxt and nxt.isGlow and nxt.isGlow()
-				if isGlow then
-					tStroke.Thickness = 1.2
-					tStroke.Color = Color3.fromRGB(255, 255, 255)
-					tStroke.Transparency = 0.50
-					if not cardGlowGrad then
-						cardGlowGrad = Instance.new("UIGradient", tStroke)
-						cardGlowGrad.Color = ColorSequence.new({
-							ColorSequenceKeypoint.new(0.00, Color3.fromRGB(180, 180, 190)),
-							ColorSequenceKeypoint.new(0.15, Color3.fromRGB(220, 220, 230)),
-							ColorSequenceKeypoint.new(0.30, Color3.fromRGB(255, 255, 255)),
-							ColorSequenceKeypoint.new(0.45, Color3.fromRGB(220, 220, 230)),
-							ColorSequenceKeypoint.new(1.00, Color3.fromRGB(180, 180, 190)),
-						})
-					end
-				else
-					tStroke.Thickness = 1
-					tStroke.Transparency = 0.6
-					if cardGlowGrad then cardGlowGrad:Destroy(); cardGlowGrad = nil end
-				end
-			end
-			applyStrokeGlow()
-			local stopGlow = onPrepaint(applyStrokeGlow)
-			tarjeta.Destroying:Connect(stopGlow)
-		end
 
 		local stopCardPrepaint = onPrepaint(function()
 			if tarjeta.Parent then
@@ -19175,7 +19233,6 @@ end)()
 			cajaBusqueda.Text = ""
 		end)
 
-		if cardGlowGrad then table.insert(cardGlowGrads, cardGlowGrad) end
 		do
 			local btnGlowG = btnStroke and btnStroke:FindFirstChildOfClass("UIGradient")
 			if btnGlowG then table.insert(cardGlowGrads, btnGlowG) end
@@ -19266,7 +19323,7 @@ end)()
 				end
 			end)
 
-			TweenService:Create(tStroke, TweenInfo.new(0.18), { Transparency = 0.50 }):Play()
+			TweenService:Create(tStroke, TweenInfo.new(0.18), { Transparency = 0.6 }):Play()
 			TweenService:Create(tarjeta, TweenInfo.new(0.18), { BackgroundColor3 = col("card") }):Play()
 		end)
 
@@ -19354,35 +19411,6 @@ end)()
 		gStroke.Thickness = 1; gStroke.Transparency = 0.6
 		gStroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
 		pthemed(gStroke, "Color", "border")
-		local gCardGlowGrad
-		do
-			local function applyStrokeGlow()
-				local nxt = _G.NXTheme
-				local isGlow = nxt and nxt.isGlow and nxt.isGlow()
-				if isGlow then
-					gStroke.Thickness = 1.2
-					gStroke.Color = Color3.fromRGB(255, 255, 255)
-					gStroke.Transparency = 0.50
-					if not gCardGlowGrad then
-						gCardGlowGrad = Instance.new("UIGradient", gStroke)
-						gCardGlowGrad.Color = ColorSequence.new({
-							ColorSequenceKeypoint.new(0.00, Color3.fromRGB(180, 180, 190)),
-							ColorSequenceKeypoint.new(0.15, Color3.fromRGB(220, 220, 230)),
-							ColorSequenceKeypoint.new(0.30, Color3.fromRGB(255, 255, 255)),
-							ColorSequenceKeypoint.new(0.45, Color3.fromRGB(220, 220, 230)),
-							ColorSequenceKeypoint.new(1.00, Color3.fromRGB(180, 180, 190)),
-						})
-					end
-				else
-					gStroke.Thickness = 1
-					gStroke.Transparency = 0.6
-					if gCardGlowGrad then gCardGlowGrad:Destroy(); gCardGlowGrad = nil end
-				end
-			end
-			applyStrokeGlow()
-			local stopGlow = onPrepaint(applyStrokeGlow)
-			tarjeta.Destroying:Connect(stopGlow)
-		end
 
 		-- Filito de acento a la izquierda pa' distinguir lo global del servidor
 		local marca = Instance.new("Frame", tarjeta)
@@ -19465,7 +19493,6 @@ end)()
 			cajaBusqueda.Text = ""
 		end)
 
-		if gCardGlowGrad then table.insert(cardGlowGrads, gCardGlowGrad) end
 		do
 			local btnGlowG = btnStroke and btnStroke:FindFirstChildOfClass("UIGradient")
 			if btnGlowG then table.insert(cardGlowGrads, btnGlowG) end
@@ -19556,7 +19583,7 @@ end)()
 				end
 			end)
 
-			TweenService:Create(gStroke, TweenInfo.new(0.18), { Transparency = 0.50 }):Play()
+			TweenService:Create(gStroke, TweenInfo.new(0.18), { Transparency = 0.6 }):Play()
 			TweenService:Create(tarjeta, TweenInfo.new(0.18), { BackgroundColor3 = col("card") }):Play()
 		end)
 
@@ -19823,7 +19850,7 @@ end)()
 	do
 		local nxt = _G.NXTheme
 		local isGlow = nxt and nxt.isGlow and nxt.isGlow()
-		local finalBgT = isGlow and 0.18 or 0
+		local finalBgT = _G.NXDS.VIDRIO.lista / (isGlow and 0.4 or 1)
 		ventana.BackgroundTransparency = finalBgT + 0.35
 		TweenService:Create(ventana, TweenInfo.new(0.25, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), { BackgroundTransparency = finalBgT }):Play()
 	end
