@@ -48,7 +48,7 @@ NX Analyzer es gratuito.
 
 | Tecla | Acción |
 |-------|--------|
-| `R` | Analizar a la persona más cercana. Se puede cambiar en Ajustes. |
+| `R` | Analizar a la persona más cercana. Se puede cambiar, quitar o desactivar en Ajustes. |
 | `RightShift` | Ocultar o mostrar el Analyzer |
 | `Tab` | Ocultar o mostrar la lista de jugadores |
 
@@ -56,10 +56,10 @@ NX Analyzer es gratuito.
 
 | Pestaña | Contenido |
 |---------|-----------|
-| **Perfil** | Identidad, fecha de creación, antigüedad, verificación, actividad, suscripción e historial de nombres. |
+| **Perfil** | Identidad, fecha de creación, antigüedad, verificación, actividad y suscripción. |
 | **Estadísticas** | Amigos, seguidores, seguidos, grupos, badges, favoritos y experiencias creadas. |
 | **Items** | Objetos equipados, precio del avatar, grupos, badges recientes y RAP. |
-| **Análisis** | Puntuaciones de confianza, actividad, influencia y riesgo de cuenta alternativa. |
+| **Análisis** | Puntuaciones de confianza, actividad, influencia y riesgo de cuenta alternativa, amigos en común e historial de nombres. |
 | **Huella** | Enlaces e informe copiable. En modo avanzado, también identificadores, recolección profunda y estado de cada fuente. |
 | **Ajustes** | Temas, animaciones, tags, tecla de análisis rápido, notificaciones, FPS, NX Shields, modo avanzado y modo OPSEC. |
 
@@ -76,13 +76,13 @@ NX Analyzer es gratuito.
 
 ### Lista de jugadores
 
-- Sustituye a la lista de Roblox con los mismos datos y el mismo orden, y añade **Analyze** en cada fila.
+- Sustituye a la lista de Roblox con los mismos datos en orden alfabético, y añade **Analyze** en cada fila.
 - Al pulsar un jugador se abre un menú para ver su avatar, añadirlo o eliminarlo como amigo, bloquearlo o denunciarlo. **Denunciar** abre el menú de Roblox en la sección Personas, donde se completa la denuncia.
 - La lista original vuelve al cerrar u ocultar el Analyzer.
 
 ### Interfaz
 
-- **30 paletas**: Arctic (predeterminada), Negro, Azul y una colección de 27, entre ellas Catppuccin, Dracula, Nord, Tokyo Night, Gruvbox y GitHub. Se aplican al instante.
+- **30 paletas**: Ayu (predeterminada), Arctic, Negro, Azul y una colección de 26, entre ellas Catppuccin, Dracula, Nord, Tokyo Night, Gruvbox y GitHub. Se aplican al instante.
 - **NX Head Tags**: etiquetas sobre los jugadores registrados en este repositorio. Un clic sobre una etiqueta te teletransporta a la posición de ese jugador.
 - **Barra superior**: jugadores, latencia y FPS en tiempo real.
 - **Desbloquear FPS**: quita el límite de FPS. Está desactivado de forma predeterminada y puede aumentar el consumo y la temperatura del equipo.
