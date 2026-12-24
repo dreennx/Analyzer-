@@ -138,6 +138,66 @@ local function loadStore()
 	end)
 end
 loadStore()
+
+-- ====================== REGISTRO DE FALLOS ======================
+-- La consola se pierde al cerrar Roblox: los fallos críticos quedan también en
+-- NX_registro.txt (carpeta del executor), con una línea de estado cada 30 min.
+-- Solo local, máximo 400 líneas. No guarda claves ni URLs.
+do
+	local R, ARCHIVO, MAX = { lineas = {} }, "NX_registro.txt", 400
+	_G.NXRegistro = R
+	pcall(function()
+		if not (hasFS and isfile(ARCHIVO)) then return end
+		for l in readfile(ARCHIVO):gmatch("[^\r\n]+") do R.lineas[#R.lineas + 1] = l end
+	end)
+	local pendiente = false
+	local function guardar()                              -- como mucho una escritura cada 5 s
+		if pendiente or not hasFS then return end
+		pendiente = true
+		task.delay(5, function()
+			pendiente = false
+			if _G.NXRegistro == R then pcall(writefile, ARCHIVO, table.concat(R.lineas, "\n")) end
+		end)
+	end
+	function R.anotar(txt)
+		txt = tostring(txt):gsub("https?://%S+", "(url)"):gsub("%s+", " "):sub(1, 240)
+		if txt == R.ultimo then                           -- el mismo fallo seguido: solo se cuenta
+			R.veces = R.veces + 1
+			R.lineas[#R.lineas] = R.base .. " (x" .. R.veces .. ")"
+		else
+			R.ultimo, R.veces = txt, 1
+			R.base = os.date("%Y-%m-%d %H:%M:%S") .. "  " .. txt
+			R.lineas[#R.lineas + 1] = R.base
+			while #R.lineas > MAX do table.remove(R.lineas, 1) end
+		end
+		guardar()
+	end
+	function R.fallo(txt)
+		warn("[NX Analyzer] " .. tostring(txt))
+		pcall(R.anotar, "FALLO " .. tostring(txt))
+	end
+	local function vigente() return _G.NXRegistro == R and _G.NXAlive ~= false end
+	-- Motivo de la desconexión (inactividad, red, expulsión...).
+	pcall(function()
+		local conn
+		conn = game:GetService("GuiService").ErrorMessageChanged:Connect(function(m)
+			if not vigente() then conn:Disconnect(); return end
+			if type(m) == "string" and m ~= "" then pcall(R.anotar, "ROBLOX " .. m) end
+		end)
+	end)
+	task.spawn(function()
+		pcall(R.anotar, "Inicio")
+		local t0 = os.clock()
+		while true do
+			task.wait(1800)
+			if not vigente() then return end
+			pcall(function()
+				R.anotar(string.format("Activo %.1f h, memoria %d MB", (os.clock() - t0) / 3600,
+					game:GetService("Stats"):GetTotalMemoryUsageMb()))
+			end)
+		end
+	end)
+end
 TweenService.activo = store.animations ~= false
 
 
@@ -378,6 +438,17 @@ local roleMap = {}
 local function themed(inst, prop, role)
 	local entry = { inst = inst, prop = prop, role = role }
 	table.insert(roleMap, entry)
+	-- Los jugadores que entran y salen registran colores aunque no se analice a nadie:
+	-- al pasar el límite se sueltan las entradas de elementos ya destruidos.
+	if #roleMap > (roleMap.lim or 1024) then
+		local n, total = 0, #roleMap
+		for i = 1, total do
+			local e = roleMap[i]
+			if e.inst then n = n + 1; roleMap[n] = e end
+		end
+		for i = total, n + 1, -1 do roleMap[i] = nil end
+		roleMap.lim = math.max(1024, n * 2)
+	end
 	pcall(function()
 		local conn
 		conn = inst.Destroying:Connect(function()
@@ -1021,6 +1092,9 @@ do
 				if intento == 1 then task.wait(0.5) end
 			end
 		end)
+		if vivo ~= proxyAlive then
+			pcall(_G.NXRegistro.anotar, vivo and "Worker recuperado" or "Worker caido, codigo " .. tostring(sc))
+		end
 		proxyAlive = vivo
 		-- 401/403 = clave o dominio rechazados: insistir a menudo solo gasta peticiones.
 		espera = (sc == 401 or sc == 403) and 300 or 15
@@ -3623,8 +3697,7 @@ local function gatherData(userId)
 
 	local countryCode, countryName, countryEmoji
 	do
-		local targetPlayer = Players:FindFirstChild(vName)
-			or Players:GetPlayerByUserId(userId)
+		local targetPlayer = Players:GetPlayerByUserId(requestedId)   -- por UserId: el nombre puede coincidir con otro
 		if targetPlayer and _G._NX_getPlayerCountry then
 			countryCode, countryName, countryEmoji = _G._NX_getPlayerCountry(targetPlayer)
 			if not countryCode and targetPlayer.Character then
@@ -11877,7 +11950,11 @@ do
 	end
 
 	function M.finish(cb)
-		local function done() if cb then task.spawn(cb) end end
+		local function done()                             -- una sola vez, pase lo que pase
+			local fn = cb
+			cb = nil
+			if fn then task.spawn(fn) end
+		end
 		if not alive then done(); return end
 		if finishing then done(); return end
 		finishing = true
@@ -11924,9 +12001,9 @@ do
 				end)
 			end)
 			if not spawnOk then
-				warn("[NX Analyzer] scan finish error: " .. tostring(spawnErr))
 				destroyNow()
 				done()
+				_G.NXRegistro.fallo("scan finish error: " .. tostring(spawnErr))
 			end
 		end)
 	end
@@ -12103,22 +12180,9 @@ analyze = function(input, soloId)
 	analyzing = true
 	NXWin.analyzing = true
 	searchGen = searchGen + 1
-	for _, t in ipairs(tabs) do
-		t.AutoButtonColor = false
-		TweenService:Create(t, TweenInfo.new(0.2), { TextTransparency = 0.5 }):Play()
-	end
 	local mySearchGen = searchGen
-	hideAllSuggestions()
-	statusLabel.Text = "Buscando..."
-	clearScroll(profileScroll)
-	clearScroll(statsScroll)
-	clearScroll(itemsScroll)
-	clearScroll(analysisScroll)
-	cancelAllInfinites()
-	if _G.NXOSINT and _G.NXOSINT.reset then pcall(_G.NXOSINT.reset) end
-	if _G.NXIntel and _G.NXIntel.reset then pcall(_G.NXIntel.reset) end
-	NXWin.startScan()
 
+	-- El seguro va ANTES de tocar la interfaz: si algo falla preparándola, igual se libera.
 	local failsafeGen = searchGen
 	-- 45 s: gatherData puede tardar 15 s + resolución de nombre con reintentos.
 	task.delay(45, function()
@@ -12129,9 +12193,30 @@ analyze = function(input, soloId)
 			statusLabel.Text = "No disponible. Vuelve a intentarlo en un momento."
 			unlockTabs()
 			NXWin.acabo(false)
-			warn("[NX Analyzer] failsafe: analyzing liberado por timeout")
+			_G.NXRegistro.fallo("failsafe: analyzing liberado por timeout")
 		end
 	end)
+
+	local okPrep, errPrep = pcall(function()
+		for _, t in ipairs(tabs) do
+			t.AutoButtonColor = false
+			TweenService:Create(t, TweenInfo.new(0.2), { TextTransparency = 0.5 }):Play()
+		end
+		hideAllSuggestions()
+		statusLabel.Text = "Buscando..."
+		clearScroll(profileScroll)
+		clearScroll(statsScroll)
+		clearScroll(itemsScroll)
+		clearScroll(analysisScroll)
+		cancelAllInfinites()
+		if _G.NXOSINT and _G.NXOSINT.reset then pcall(_G.NXOSINT.reset) end
+		if _G.NXIntel and _G.NXIntel.reset then pcall(_G.NXIntel.reset) end
+		NXWin.startScan()
+	end)
+	if not okPrep then                                    -- sin animación, pero el análisis sigue
+		_G.NXRegistro.fallo("preparando el análisis: " .. tostring(errPrep))
+		if _G.NXScan then pcall(_G.NXScan.stop) end
+	end
 
 	task.spawn(function()
 		-- Se CALCULA el resultado, pero NO se pinta aún: la información aparece
@@ -12212,7 +12297,7 @@ analyze = function(input, soloId)
 		end)
 		if not ok then
 			outData, outStatus = nil, "No disponible."
-			warn("[NX Analyzer] error en analyze: " .. tostring(err))
+			_G.NXRegistro.fallo("error en analyze: " .. tostring(err))
 		end
 
 		-- Búsqueda caducada: no toca el estado ni la animación de la actual.
@@ -12231,7 +12316,7 @@ analyze = function(input, soloId)
 			pcall(Shield.emit)
 			local renderOk, renderErr = pcall(render, outData)
 			if not renderOk then
-				warn("[NX Analyzer] render error: " .. tostring(renderErr))
+				_G.NXRegistro.fallo("render error: " .. tostring(renderErr))
 			end
 			pcall(function() statusLabel.Text = outStatus end)
 			analyzing = false
@@ -14211,6 +14296,7 @@ do
 			"Pestaña Novedades, unida a la ventana, en cada actualización.",
 			"Actividad del jugador si está en tu servidor o es tu amigo.",
 			"Interruptor para apagar el análisis rápido, en Ajustes.",
+			"Registro local de fallos (NX_registro.txt) para revisar sesiones largas.",
 		} },
 		{ "Modificado", {
 			"Aspecto de cristal con relieve en las ventanas y la barra superior.",
@@ -14230,6 +14316,7 @@ do
 			"\"Probar\" respeta el interruptor de la bienvenida.",
 			"Los datos que Roblox no da se ocultan, sin avisos.",
 			"Consultas más estables si Roblox o el worker fallan.",
+			"Sesiones largas más estables: menos memoria y sin análisis bloqueados.",
 		} },
 		{ "Eliminado", {
 			"Reparar RPA, en Ajustes.",
