@@ -101,10 +101,10 @@ local hasFS = (type(writefile) == "function")
 	and (type(readfile) == "function")
 	and (type(isfile) == "function")
 
--- DEFAULT de primera vez: tema "tor" (morado) + intro retirada.
+-- DEFAULT de primera vez: tema Ayu.
 -- (Nota: en cliente/executor NO existe DataStore — eso es solo servidor;
 --  la persistencia correcta es por archivo, que es lo que hacemos aquí.)
-local store = { theme = "arctic", headTags = true, animations = true, ownTag = true, introEnabled = true, introSeen = false, advanced = false, opsec = true }
+local store = { theme = "ayu", headTags = true, animations = true, ownTag = true, introEnabled = true, introSeen = false, advanced = false, opsec = true }
 
 -- Guardado ROBUSTO: escribe el archivo principal + una COPIA DE RESPALDO
 -- (.bak.json). Si el principal se corrompe, loadStore() recupera del backup.
@@ -362,12 +362,10 @@ do
 	end
 	_G._NX_THEME_EXTRA = order
 end
--- El tema "kali" se retiró junto con el estilo terminal. Las instalaciones que
--- lo tuvieran guardado caen a "tor" para no arrancar sin un tema válido.
-if store.theme == "kali" then store.theme = "arctic" end
+-- Un tema guardado que ya no existe (como "kali") cae a Ayu, el predeterminado.
 do
 	local _validThemes = { arctic=true, negro=true, azul=true }
-	if not _validThemes[store.theme] and not (THEMES[store.theme] and THEMES[store.theme]._extra) then store.theme = "arctic" end
+	if not _validThemes[store.theme] and not (THEMES[store.theme] and THEMES[store.theme]._extra) then store.theme = "ayu" end
 end
 applyTheme(store.theme)
 
@@ -14216,6 +14214,7 @@ do
 		} },
 		{ "Modificado", {
 			"Aspecto de cristal con relieve en las ventanas y la barra superior.",
+			"Ayu es la paleta por defecto; si ya tenías una guardada, se conserva.",
 			"Títulos de categoría con un solo color, según la paleta.",
 			"Las tags usan los mismos nombres que los roles de Discord.",
 			"Ajustes agrupados por secciones, con los interruptores a la derecha.",
