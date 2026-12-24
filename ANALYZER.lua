@@ -1586,6 +1586,17 @@ function _G.NXTagKit.imagen(v)
 	return v
 end
 
+-- Nombre del rol tal como se enseña: "NX " + rol en mayúsculas. string.upper no
+-- toca las letras con acento (dejaba "INFORMáTICOS"), así que van aparte.
+function _G.NXTagKit.titulo(rol)
+	local t = string.upper(tostring(rol or ""))
+	for a, b in pairs({ ["á"] = "Á", ["é"] = "É", ["í"] = "Í", ["ó"] = "Ó", ["ú"] = "Ú", ["ü"] = "Ü", ["ñ"] = "Ñ" }) do
+		t = t:gsub(a, b)
+	end
+	if t == "" or t == "USER" or t == "MEMBER" or t == "INTEGRANTES" then t = "USERS" end
+	return t:sub(1, 3) == "NX " and t or "NX " .. t
+end
+
 -- Quita la corona de un icono de texto venga del JSON que venga.
 function _G.NXTagKit.icono(v)
 	return (tostring(v or ""):gsub("\u{1F451}", ""))
@@ -9696,7 +9707,7 @@ local function render(data, skipEntrance)
 	nxChip.Name = "NXTag"
 	nxChip.AnchorPoint = Vector2.new(0, 0.5)
 	nxChip.Size = UDim2.fromOffset(0, 18)
-	nxChip.AutomaticSize = Enum.AutomaticSize.X
+	nxChip.TextTruncate = Enum.TextTruncate.AtEnd   -- el ancho lo pone encajar()
 	nxChip.BackgroundColor3 = Color3.fromRGB(0, 0, 0)
 	nxChip.BorderSizePixel = 0
 	nxChip.Font = Enum.Font.GothamBlack
@@ -9723,17 +9734,25 @@ local function render(data, skipEntrance)
 		infoCol.Size = UDim2.new(1, -112 - (conDatos and STATS_W + 12 or 0), 1, 0)
 		if total <= 0 then return end
 		local libre = total - 112 - (conDatos and STATS_W + 12 or 0)
-		local chip = nxChip.Visible and nxChip.AbsoluteSize.X + 10 or 0
-		local ok, medida = pcall(function()
-			return game:GetService("TextService"):GetTextSize(displayLbl.Text, displayLbl.TextSize, displayLbl.Font, Vector2.new(1e4, 1e4)).X
-		end)
+		local function ancho(lbl)
+			return game:GetService("TextService"):GetTextSize(lbl.Text, lbl.TextSize, lbl.Font, Vector2.new(1e4, 1e4)).X
+		end
+		local ok, medida = pcall(ancho, displayLbl)
+		-- Un rol muy largo se corta para dejar sitio al nombre (90 px como mucho).
+		local chip = 0
+		if nxChip.Visible then
+			local okC, c = pcall(ancho, nxChip)
+			local cabe = libre - 10 - math.min(ok and medida + 2 or 90, 90)
+			c = math.max(40, math.min((okC and c or 80) + 18, cabe))
+			nxChip.Size = UDim2.fromOffset(c, 18)
+			chip = c + 10
+		end
 		local w = math.max(20, math.min(ok and medida + 2 or libre, libre - chip))
 		displayLbl.Size = UDim2.new(0, w, 1, 0)
 		nxChip.Position = UDim2.new(0, w + 9, 0.5, 0)
 	end
 	encajar()
 	heroInner:GetPropertyChangedSignal("AbsoluteSize"):Connect(encajar)
-	nxChip:GetPropertyChangedSignal("AbsoluteSize"):Connect(encajar)
 
 	do
 		local renderedFor = data.UserId
@@ -9741,11 +9760,8 @@ local function render(data, skipEntrance)
 			if not t or not nxChip.Parent then return end
 			if currentData == nil or currentData.UserId ~= renderedFor then return end
 
-			-- Solo el rol ("NX OWNER", "NX USER"...): sin icono, sin usuario.
-			local r = string.upper(tostring(t.tag or ""))
-			if r == "" or r == "USERS" or r == "USER" or r == "MEMBER" or r == "INTEGRANTES" then r = "USER" end
-			if r:sub(1, 3) ~= "NX " then r = "NX " .. r end
-			nxChip.Text = r
+			-- Solo el rol ("NX OWNER", "NX USERS"...): sin icono, sin usuario.
+			nxChip.Text = _G.NXTagKit.titulo(t.tag)
 			nxChip.Visible = true
 			encajar()
 		end
@@ -14201,6 +14217,7 @@ do
 		{ "Modificado", {
 			"Aspecto de cristal con relieve en las ventanas y la barra superior.",
 			"Títulos de categoría con un solo color, según la paleta.",
+			"Las tags usan los mismos nombres que los roles de Discord.",
 			"Ajustes agrupados por secciones, con los interruptores a la derecha.",
 			"Estadísticas con las cifras principales arriba y filas con iconos.",
 			"Perfil: etiqueta junto al nombre, anillo de estado y tiempo en el servidor.",
@@ -15129,10 +15146,8 @@ Animations.luxe = {
         hlist.Padding             = UDim.new(0, 8)
         hlist.Parent              = pill
 
-        -- Etiqueta = "NX " + rol real (OWNER -> NX OWNER; USERS/MEMBER -> NX USER).
-        local rolTexto = string.upper(tostring(tag.tag or ""))
-        if rolTexto == "" or rolTexto == "USERS" or rolTexto == "MEMBER" or rolTexto == "INTEGRANTES" then rolTexto = "USER" end
-        if rolTexto:sub(1, 3) ~= "NX " then rolTexto = "NX " .. rolTexto end
+        -- Etiqueta = "NX " + rol real (Owner -> NX OWNER; Users -> NX USERS).
+        local rolTexto = _G.NXTagKit.titulo(tag.tag)
 
         -- Icono de persona para todos los roles (el escudo es solo de NX Shields).
         -- Se espera a que el asset esté listo.
