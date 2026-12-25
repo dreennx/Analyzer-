@@ -4588,7 +4588,7 @@ _G.NXEntrada.esconder(1, 16, windowShadow, main)          -- el tirador se suma 
 
 -- Header
 local header = Instance.new("Frame", main)
-header.Size = UDim2.new(1, 0, 0, 40)
+header.Size = UDim2.new(1, 0, 0, 46)
 header.BackgroundColor3 = C.bg
 header.BackgroundTransparency = 1                         -- deja ver el cristal de la ventana
 header.BorderSizePixel = 0
@@ -4597,13 +4597,13 @@ themed(header, "BackgroundColor3", "bg")
 Instance.new("UICorner", header).CornerRadius = UDim.new(0, 10)
 
 local title = Instance.new("TextLabel", header)
-title.Size = UDim2.new(1, -124, 1, 0)
-title.Position = UDim2.new(0, 14, 0, 0)
+title.Size = UDim2.new(1, -182, 1, 0)
+title.Position = UDim2.new(0, 12, 0, 0)
 title.BackgroundTransparency = 1
 title.Font = Enum.Font.GothamBold
 title.Text = "Roblox Profile Analyzer"
 title.TextColor3 = C.text
-title.TextSize = 15
+title.TextSize = 16
 title.TextXAlignment = Enum.TextXAlignment.Left
 title.TextTruncate = Enum.TextTruncate.AtEnd
 themed(title, "TextColor3", "text")
@@ -4615,7 +4615,7 @@ do
 	local ctrls = Instance.new("Frame", header)
 	ctrls.Name = "WindowControls"
 	ctrls.AnchorPoint = Vector2.new(1, 0.5)
-	ctrls.Position = UDim2.new(1, -10, 0.5, 0)
+	ctrls.Position = UDim2.new(1, -4, 0.5, 0)
 	ctrls.AutomaticSize = Enum.AutomaticSize.X
 	ctrls.Size = UDim2.fromOffset(0, 30)
 	ctrls.BackgroundTransparency = 1
@@ -4624,28 +4624,33 @@ do
 	lay.FillDirection = Enum.FillDirection.Horizontal
 	lay.HorizontalAlignment = Enum.HorizontalAlignment.Right
 	lay.VerticalAlignment = Enum.VerticalAlignment.Center
-	lay.Padding = UDim.new(0, 6)
+	lay.Padding = UDim.new(0, 4)
 	lay.SortOrder = Enum.SortOrder.LayoutOrder
 
+	-- Escudo con su cuenta: cuántas protecciones están activas de las dos que hay.
 	local shieldBtn = Instance.new("TextButton", ctrls)
 	shieldBtn.LayoutOrder = 0
-	shieldBtn.Size = UDim2.fromOffset(30, 30)
+	shieldBtn.Size = UDim2.fromOffset(66, 28)
 	shieldBtn.AutoButtonColor = false
 	shieldBtn.Text = ""
 	shieldBtn.BorderSizePixel = 0
-	shieldBtn.BackgroundColor3 = C.neutral
+	shieldBtn.BackgroundColor3 = C.card
 	shieldBtn.ZIndex = 5
-	Instance.new("UICorner", shieldBtn).CornerRadius = UDim.new(0, 6)
-	themed(shieldBtn, "BackgroundColor3", "neutral")
-	shieldBtn.BackgroundTransparency = 1          -- sin fondo: solo el icono
-	local shieldSt = Instance.new("UIStroke", shieldBtn)
-	shieldSt.Thickness = 1; shieldSt.Transparency = 1; shieldSt.Enabled = false
-	themed(shieldSt, "Color", "border")
+	Instance.new("UICorner", shieldBtn).CornerRadius = UDim.new(0, 8)
+	themed(shieldBtn, "BackgroundColor3", "card")
+	local shieldNum = Instance.new("TextLabel", shieldBtn)
+	shieldNum.Position = UDim2.fromOffset(34, 0)
+	shieldNum.Size = UDim2.new(1, -40, 1, 0)
+	shieldNum.BackgroundTransparency = 1
+	shieldNum.Font = Enum.Font.GothamMedium
+	shieldNum.TextSize = 13
+	shieldNum.TextXAlignment = Enum.TextXAlignment.Left
+	shieldNum.ZIndex = 6
 	local shieldIco = Instance.new("ImageLabel", shieldBtn)
-	shieldIco.Size = UDim2.fromOffset(24, 24)
+	shieldIco.Size = UDim2.fromOffset(20, 20)
 	shieldIco.ResampleMode = Enum.ResamplerMode.Default
 	shieldIco.AnchorPoint = Vector2.new(0.5, 0.5)
-	shieldIco.Position = UDim2.new(0.5, 0, 0.5, 0)
+	shieldIco.Position = UDim2.new(0, 20, 0.5, 0)
 	shieldIco.BackgroundTransparency = 1
 	shieldIco.ScaleType = Enum.ScaleType.Fit
 	shieldIco.ZIndex = 6
@@ -4659,10 +4664,12 @@ do
 		-- (alguna protección apagada o faltan datos), rojo si algo falló.
 		local st = Shield.estado()
 		local color = (st == "error" and C.bad) or (st == "partial" and C.warn) or C.good
-		if not shieldsOn and st == "loading" then color = C.warn end   -- falta una: aún no es verde
+		if not shieldsOn and color == C.good then color = C.warn end    -- falta una: aún no es verde
 		if not (Shield.flags.api or Shield.flags.data) then color = C.bad end
 		if shieldIco and shieldIco.Parent then
 			shieldIco.ImageColor3 = color
+			shieldNum.TextColor3 = color
+			shieldNum.Text = ((Shield.flags.api and 1 or 0) + (Shield.flags.data and 1 or 0)) .. "/2"
 		end
 	end
 	Shield.onChange(refreshShieldBtn)
@@ -4675,10 +4682,10 @@ do
 		end
 	end)
 	track(shieldBtn.MouseEnter:Connect(function()
-		motionTween(shieldBtn, TweenInfo.new(0.12), { BackgroundColor3 = wlighten(C.neutral, 0.12) })
+		motionTween(shieldBtn, TweenInfo.new(0.12), { BackgroundColor3 = wlighten(C.card, 0.05) })
 	end))
 	track(shieldBtn.MouseLeave:Connect(function()
-		motionTween(shieldBtn, TweenInfo.new(0.16), { BackgroundColor3 = C.neutral })
+		motionTween(shieldBtn, TweenInfo.new(0.16), { BackgroundColor3 = C.card })
 	end))
 	_G.NXDS.press(shieldBtn)
 	track(shieldBtn.MouseButton1Click:Connect(function()
@@ -4691,8 +4698,20 @@ do
 		end
 	end))
 
+	-- Separa el estado de los botones de la ventana.
+	local corte = Instance.new("Frame", ctrls)
+	corte.LayoutOrder = 1
+	corte.Size = UDim2.fromOffset(9, 20)
+	corte.BackgroundTransparency = 1
+	local raya = Instance.new("Frame", corte)
+	raya.Position = UDim2.fromOffset(6, 0)
+	raya.Size = UDim2.new(0, 1, 1, 0)
+	raya.BorderSizePixel = 0
+	raya.ZIndex = 5
+	themed(raya, "BackgroundColor3", "border")
+
 	local minBtn = Instance.new("TextButton", ctrls)
-	minBtn.LayoutOrder = 1
+	minBtn.LayoutOrder = 2
 	minBtn.Size = UDim2.fromOffset(30, 30)
 	minBtn.AutoButtonColor = false
 	minBtn.Text = ""
@@ -4707,18 +4726,18 @@ do
 	bar.BorderSizePixel = 0
 	bar.ZIndex = 6
 	Instance.new("UICorner", bar).CornerRadius = UDim.new(1, 0)
-	themed(bar, "BackgroundColor3", "text")
+	themed(bar, "BackgroundColor3", "subtext")
 	track(minBtn.MouseEnter:Connect(function()
-		motionTween(minBtn, TweenInfo.new(0.12), { BackgroundColor3 = wlighten(C.neutral, 0.12) })
+		motionTween(bar, TweenInfo.new(0.12), { BackgroundColor3 = C.text })
 	end))
 	track(minBtn.MouseLeave:Connect(function()
-		motionTween(minBtn, TweenInfo.new(0.16), { BackgroundColor3 = C.neutral })
+		motionTween(bar, TweenInfo.new(0.16), { BackgroundColor3 = C.subtext })
 	end))
 	_G.NXDS.press(minBtn)
 	track(minBtn.MouseButton1Click:Connect(function() NXWin.toggleCollapse() end))
 
 	local closeBtn = Instance.new("TextButton", ctrls)
-	closeBtn.LayoutOrder = 2
+	closeBtn.LayoutOrder = 3
 	closeBtn.Size = UDim2.fromOffset(30, 30)
 	closeBtn.AutoButtonColor = false
 	closeBtn.Text = ""
@@ -4734,15 +4753,15 @@ do
 	closeIco.Position = UDim2.new(0.5, 0, 0.5, 0)
 	closeIco.BackgroundTransparency = 1
 	closeIco.Image = (_G.NXIcons and _G.NXIcons.close) or ""
-	closeIco.ImageColor3 = C.text
+	closeIco.ImageColor3 = C.subtext
 	closeIco.ScaleType = Enum.ScaleType.Fit
 	closeIco.ZIndex = 6
-	themed(closeIco, "ImageColor3", "text")
+	themed(closeIco, "ImageColor3", "subtext")
 	track(closeBtn.MouseEnter:Connect(function()
 		motionTween(closeIco, TweenInfo.new(0.12), { ImageColor3 = C.bad })
 	end))
 	track(closeBtn.MouseLeave:Connect(function()
-		motionTween(closeIco, TweenInfo.new(0.16), { ImageColor3 = C.text })
+		motionTween(closeIco, TweenInfo.new(0.16), { ImageColor3 = C.subtext })
 	end))
 	_G.NXDS.press(closeBtn)
 	track(closeBtn.MouseButton1Click:Connect(function() NXWin.animatedClose() end))
@@ -4796,7 +4815,7 @@ do
 		windowCollapsed = not windowCollapsed
 		local t = savedCollapseSize
 		sizeTween = motionTween(main, TweenInfo.new(0.28, Enum.EasingStyle.Quint, Enum.EasingDirection.Out),
-			{ Size = windowCollapsed and UDim2.new(t.X.Scale, t.X.Offset, 0, 40) or t })
+			{ Size = windowCollapsed and UDim2.new(t.X.Scale, t.X.Offset, 0, 46) or t })
 	end
 
 	function NXWin.toggleMaximize()
@@ -4824,28 +4843,24 @@ end
 NXWin.playOpenAnim()
 
 
--- ====================== BÚSQUEDA EXPANDABLE ======================
+-- ====================== BÚSQUEDA ======================
+-- Siempre abierta y en una sola pieza con el botón Analizar.
 local searchFrame = Instance.new("Frame", main)
-searchFrame.Size = UDim2.new(1, -24, 0, 38)
-searchFrame.Position = UDim2.new(0, 12, 0, 46)
+searchFrame.Size = UDim2.new(1, -24, 0, 36)
+searchFrame.Position = UDim2.new(0, 12, 0, 48)
 searchFrame.BackgroundTransparency = 1
-searchFrame.ClipsDescendants = true
 
 local searchBox
 local searchIcon
 do
-	local SEARCH_COLLAPSED_W = 36
-	local SEARCH_EXPANDED_W_SCALE = 1
-	local SEARCH_EXPANDED_W_OFFSET = -126
-
+	local BOTON = 96                                      -- ancho del botón Analizar
 	local searchContainer = Instance.new("Frame", searchFrame)
 	searchContainer.Name = "SearchContainer"
-	searchContainer.Size = UDim2.fromOffset(SEARCH_COLLAPSED_W, 34)
-	searchContainer.Position = UDim2.new(0, 2, 0, 2)
+	searchContainer.Size = UDim2.fromScale(1, 1)
 	searchContainer.BackgroundColor3 = C.input
 	searchContainer.BorderSizePixel = 0
 	searchContainer.ClipsDescendants = true
-	Instance.new("UICorner", searchContainer).CornerRadius = UDim.new(0, 10)
+	Instance.new("UICorner", searchContainer).CornerRadius = UDim.new(0, 8)
 	themed(searchContainer, "BackgroundColor3", "input")
 
 	local scStroke = Instance.new("UIStroke", searchContainer)
@@ -4858,7 +4873,7 @@ do
 	local lupaBtn = Instance.new("ImageButton", searchContainer)
 	lupaBtn.Name = "LupaBtn"
 	lupaBtn.Size = UDim2.fromOffset(18, 18)
-	lupaBtn.Position = UDim2.new(0, 10, 0.5, -9)
+	lupaBtn.Position = UDim2.new(0, 12, 0.5, -9)
 	lupaBtn.BackgroundTransparency = 1
 	lupaBtn.ImageColor3 = C.subtext
 	lupaBtn.AutoButtonColor = false
@@ -4879,9 +4894,9 @@ do
 
 	searchBox = Instance.new("TextBox", searchContainer)
 	searchBox.Name = "SearchBox"
-	searchBox.Size = UDim2.new(1, -76, 1, 0)
+	searchBox.Size = UDim2.new(1, -(38 + BOTON + 34), 1, 0)
 	searchBox.Position = UDim2.new(0, 38, 0, 0)
-	searchBox.PlaceholderText = "Buscar en el servidor o en todo Roblox"
+	searchBox.PlaceholderText = "Usuario o ID de Roblox..."
 	searchBox.PlaceholderColor3 = C.textDisabled
 	searchBox.Text = ""
 	searchBox.Font = Enum.Font.Gotham
@@ -4891,10 +4906,7 @@ do
 	searchBox.ClearTextOnFocus = false
 	searchBox.BorderSizePixel = 0
 	searchBox.TextXAlignment = Enum.TextXAlignment.Left
-	searchBox.TextTransparency = 1
 	searchBox.ClipsDescendants = true
-	searchBox.Active = false
-	searchBox.Interactable = false
 	themed(searchBox, "TextColor3", "text")
 	themed(searchBox, "PlaceholderColor3", "textDisabled")
 	local sbPad = Instance.new("UIPadding", searchBox)
@@ -4902,12 +4914,11 @@ do
 
 	local closeBtn = Instance.new("ImageButton", searchContainer)
 	closeBtn.Name = "SearchCloseBtn"
-	closeBtn.Size = UDim2.fromOffset(24, 24)
+	closeBtn.Size = UDim2.fromOffset(20, 20)
 	closeBtn.AnchorPoint = Vector2.new(0.5, 0.5)
-	closeBtn.Position = UDim2.new(1, -22, 0.5, 0)
+	closeBtn.Position = UDim2.new(1, -(BOTON + 18), 0.5, 0)
 	closeBtn.BackgroundTransparency = 1
 	closeBtn.AutoButtonColor = false
-	closeBtn.ImageTransparency = 1
 	closeBtn.Visible = false
 	closeBtn.ZIndex = searchContainer.ZIndex + 2
 	closeBtn.ScaleType = Enum.ScaleType.Fit
@@ -4932,118 +4943,35 @@ do
 		}):Play()
 	end))
 
-	local expanded = false
-	local expandTw, collapseTw, textTw
-
-	local function expandSearch()
-		if expanded then return end
-		expanded = true
-		if collapseTw then pcall(function() collapseTw:Cancel() end) end
-		local info = TweenInfo.new(0.3, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
-		expandTw = TweenService:Create(searchContainer, info, {
-			Size = UDim2.new(SEARCH_EXPANDED_W_SCALE, SEARCH_EXPANDED_W_OFFSET, 0, 34)
-		})
-		expandTw:Play()
-		searchBox.Active = true
-		searchBox.Interactable = true
-		textTw = TweenService:Create(searchBox, info, { TextTransparency = 0 })
-		textTw:Play()
-		TweenService:Create(scStroke, info, { Transparency = 0.1, Color = C.accent, Thickness = 1.5 }):Play()
-		TweenService:Create(lupaBtn, info, { ImageColor3 = C.accent }):Play()
-		closeBtn.Visible = true
-		TweenService:Create(closeBtn, info, { ImageTransparency = 0 }):Play()
-		task.delay(0.32, function()
-			if expanded and searchBox and searchBox.Parent then
-				searchBox:CaptureFocus()
-			end
-		end)
+	-- Borde y lupa según el estado: escribiendo, con el ratón encima o en reposo.
+	local escribiendo, encima = false, false
+	local function pintar(info)
+		local isGlow = THEMES[store.theme] and THEMES[store.theme]._glow
+		local vivo = escribiendo or encima or isGlow
+		local borde = {
+			Color = vivo and C.accent or C.border,
+			Transparency = escribiendo and 0.1 or (isGlow and 0.35) or 0.4,
+			Thickness = isGlow and 1.5 or 1,
+		}
+		local lupa = { ImageColor3 = vivo and C.accent or C.subtext }
+		motionTween(scStroke, info, borde)
+		motionTween(lupaBtn, info, lupa)
 	end
+	local CAMBIO = TweenInfo.new(0.2, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
 
-	local function collapseSearch(force)
-		if not expanded then return end
-		if not force and searchBox.Text ~= "" then return end
-		if force then searchBox.Text = "" end
-		expanded = false
-		searchBox.Active = false
-		searchBox.Interactable = false
-		if expandTw then pcall(function() expandTw:Cancel() end) end
-		local info = TweenInfo.new(0.25, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
-		collapseTw = TweenService:Create(searchContainer, info, {
-			Size = UDim2.fromOffset(SEARCH_COLLAPSED_W, 34)
-		})
-		collapseTw:Play()
-		textTw = TweenService:Create(searchBox, info, { TextTransparency = 1 })
-		textTw:Play()
-		TweenService:Create(scStroke, info, { Transparency = 0.7, Color = C.border, Thickness = 1 }):Play()
-		TweenService:Create(lupaBtn, info, { ImageColor3 = C.subtext }):Play()
-		TweenService:Create(closeBtn, info, { ImageTransparency = 1 }):Play()
-		task.delay(0.25, function()
-			if not expanded then closeBtn.Visible = false end
-		end)
-	end
-
+	-- La X solo aparece cuando hay algo que borrar.
+	local function verX() closeBtn.Visible = searchBox.Text ~= "" end
+	verX()
+	track(searchBox:GetPropertyChangedSignal("Text"):Connect(verX))
 	track(closeBtn.MouseButton1Click:Connect(function()
-		searchBox:ReleaseFocus()
-		collapseSearch(true)
+		searchBox.Text = ""
+		searchBox:CaptureFocus()
 	end))
-
-	track(lupaBtn.MouseButton1Click:Connect(function()
-		if not expanded then
-			expandSearch()
-		else
-			searchBox:CaptureFocus()
-		end
-	end))
-
-	track(searchContainer.InputBegan:Connect(function(input)
-		if input.UserInputType == Enum.UserInputType.MouseButton1
-			or input.UserInputType == Enum.UserInputType.Touch then
-			if not expanded then
-				expandSearch()
-			end
-		end
-	end))
-
-	track(searchBox.FocusLost:Connect(function(enterPressed)
-		if not enterPressed then
-			task.delay(0.2, function()
-				if searchBox.Text == "" then
-					collapseSearch()
-				end
-			end)
-		end
-	end))
-
-	track(UserInputService.InputBegan:Connect(function(input, gpe)
-		if gpe then return end
-		if input.KeyCode == Enum.KeyCode.Escape and expanded then
-			searchBox:ReleaseFocus()
-			collapseSearch(true)
-		end
-	end))
-
-	track(searchContainer.MouseEnter:Connect(function()
-		if expanded or not ANIM.enabled then return end
-		local isGlow = THEMES[store.theme] and THEMES[store.theme]._glow
-		TweenService:Create(scStroke, TweenInfo.new(0.2, Enum.EasingStyle.Quint), {
-			Transparency = isGlow and 0.15 or 0.4, Color = C.accent
-		}):Play()
-		TweenService:Create(lupaBtn, TweenInfo.new(0.2, Enum.EasingStyle.Quint), {
-			ImageColor3 = C.accent
-		}):Play()
-	end))
-	track(searchContainer.MouseLeave:Connect(function()
-		if expanded or not ANIM.enabled then return end
-		local isGlow = THEMES[store.theme] and THEMES[store.theme]._glow
-		TweenService:Create(scStroke, TweenInfo.new(0.25, Enum.EasingStyle.Quint), {
-			Transparency = isGlow and 0.35 or 0.7, Color = isGlow and C.accent or C.border
-		}):Play()
-		if not isGlow then
-			TweenService:Create(lupaBtn, TweenInfo.new(0.25, Enum.EasingStyle.Quint), {
-				ImageColor3 = C.subtext
-			}):Play()
-		end
-	end))
+	track(lupaBtn.MouseButton1Click:Connect(function() searchBox:CaptureFocus() end))
+	track(searchBox.Focused:Connect(function() escribiendo = true; pintar(CAMBIO) end))
+	track(searchBox.FocusLost:Connect(function() escribiendo = false; pintar(CAMBIO) end))
+	track(searchContainer.MouseEnter:Connect(function() encima = true; pintar(CAMBIO) end))
+	track(searchContainer.MouseLeave:Connect(function() encima = false; pintar(CAMBIO) end))
 
 	local searchGrad = Instance.new("UIGradient", searchContainer)
 	searchGrad.Rotation = 90
@@ -5061,25 +4989,10 @@ do
 				NumberSequenceKeypoint.new(0.5, 0.95),
 				NumberSequenceKeypoint.new(1, 1),
 			})
-			if expanded then
-				scStroke.Transparency = 0.1
-				scStroke.Color = C.accent
-				scStroke.Thickness = 1.5
-			else
-				scStroke.Color = C.accent
-				scStroke.Transparency = 0.35
-				scStroke.Thickness = 1.5
-				lupaBtn.ImageColor3 = C.accent
-			end
 		else
 			searchGrad.Transparency = NumberSequence.new(1)
-			if not expanded then
-				scStroke.Transparency = 0.7
-				scStroke.Color = C.border
-				scStroke.Thickness = 1
-				lupaBtn.ImageColor3 = C.subtext
-			end
 		end
+		pintar(TweenInfo.new(0))
 	end
 	applySearchGlass()
 	table.insert(repaintExtra, applySearchGlass)
@@ -5090,10 +5003,21 @@ local function hideAllSuggestions() end
 local function showSuggestions(_) end
 local function ensureSuggestionItem(_) return nil end
 
-local analyzeBtn = Instance.new("TextButton", searchFrame)
-analyzeBtn.Size = UDim2.new(0, 110, 0, 34)
-analyzeBtn.AnchorPoint = Vector2.new(1, 0)
-analyzeBtn.Position = UDim2.new(1, 0, 0, 2)
+local analyzeBtn = Instance.new("TextButton")
+do
+	-- El recorte tapa las esquinas izquierdas del botón: queda recto donde se une al campo.
+	local recorte = Instance.new("Frame", searchFrame:FindFirstChild("SearchContainer"))
+	recorte.Name = "Analizar"
+	recorte.AnchorPoint = Vector2.new(1, 0)
+	recorte.Position = UDim2.fromScale(1, 0)
+	recorte.Size = UDim2.new(0, 96, 1, 0)
+	recorte.BackgroundTransparency = 1
+	recorte.ClipsDescendants = true
+	analyzeBtn.Position = UDim2.fromOffset(-10, 0)
+	analyzeBtn.Size = UDim2.new(1, 10, 1, 0)
+	Instance.new("UIPadding", analyzeBtn).PaddingLeft = UDim.new(0, 10)
+	analyzeBtn.Parent = recorte
+end
 analyzeBtn.BackgroundColor3 = C.accent
 analyzeBtn.Text = "Analizar"
 analyzeBtn.Font = Enum.Font.GothamBold
@@ -5103,7 +5027,10 @@ analyzeBtn.BorderSizePixel = 0
 Instance.new("UICorner", analyzeBtn).CornerRadius = UDim.new(0, 8)
 themed(analyzeBtn, "BackgroundColor3", "accent")
 themed(analyzeBtn, "TextColor3", "onAccent")
-addHoverStroke(analyzeBtn)
+analyzeBtn.AutoButtonColor = false
+analyzeBtn:SetAttribute("NXHoverDone", true)
+track(analyzeBtn.MouseEnter:Connect(function() motionTween(analyzeBtn, TweenInfo.new(0.12), { BackgroundTransparency = 0.14 }) end))
+track(analyzeBtn.MouseLeave:Connect(function() motionTween(analyzeBtn, TweenInfo.new(0.16), { BackgroundTransparency = 0 }) end))
 
 -- Status label DEBAJO del search bar (full width, no se corta)
 local statusLabel = Instance.new("TextLabel", searchFrame); _G.NXStatusLabel = statusLabel
@@ -5122,14 +5049,14 @@ statusLabel.Size = UDim2.new(0, 0, 0, 0)
 
 -- ====================== PESTAÑAS ======================
 local tabBar = Instance.new("ScrollingFrame", main)
-tabBar.Size = UDim2.new(1, -24, 0, 34)
-tabBar.Position = UDim2.new(0, 12, 0, 88)
+tabBar.Size = UDim2.new(1, 0, 0, 36)
+tabBar.Position = UDim2.new(0, 0, 0, 90)
 tabBar.BackgroundColor3 = C.bg
 tabBar.BackgroundTransparency = 1
 themed(tabBar, "BackgroundColor3", "bg")
 tabBar.BorderSizePixel = 0
 tabBar.ZIndex = 3
-tabBar.ScrollBarThickness = 2
+tabBar.ScrollBarThickness = 0
 tabBar.ScrollBarImageColor3 = C.accent
 themed(tabBar, "ScrollBarImageColor3", "accent")
 tabBar.ScrollingDirection = Enum.ScrollingDirection.X
@@ -5138,14 +5065,27 @@ tabBar.AutomaticCanvasSize = Enum.AutomaticSize.X
 tabBar.Selectable = false
 local tabLayout = Instance.new("UIListLayout", tabBar)
 tabLayout.FillDirection = Enum.FillDirection.Horizontal
-tabLayout.Padding = UDim.new(0, 6)
+tabLayout.Padding = UDim.new(0, 0)
 tabLayout.SortOrder = Enum.SortOrder.LayoutOrder
 tabLayout.VerticalAlignment = Enum.VerticalAlignment.Center
 
 local content = Instance.new("Frame", main)
-content.Size = UDim2.new(1, -24, 1, -124)
-content.Position = UDim2.new(0, 12, 0, 120)
+content.Size = UDim2.new(1, -24, 1, -138)
+content.Position = UDim2.new(0, 12, 0, 134)
+Instance.new("UISizeConstraint", content)             -- minimizada: su alto no baja de 0
 content.BackgroundTransparency = 1
+do
+	-- Línea bajo las pestañas, de borde a borde. Cuelga de la ventana (minimizada queda
+	-- fuera del recorte) y se oculta a la vez que las pestañas.
+	local base = Instance.new("Frame", main)
+	base.Name = "LineaPestanas"
+	base.Position = UDim2.fromOffset(0, 125)
+	base.Size = UDim2.new(1, 0, 0, 1)
+	track(tabBar:GetPropertyChangedSignal("Visible"):Connect(function() base.Visible = tabBar.Visible end))
+	base.BorderSizePixel = 0
+	base.BackgroundTransparency = 0.4
+	themed(base, "BackgroundColor3", "border")
+end
 
 local transitionOverlay = Instance.new("Frame", content)
 transitionOverlay.Name = "TransitionOverlay"
@@ -5161,19 +5101,17 @@ local tabByPage = {}
 local onShowByPage = {}
 local activeTab = nil
 
--- Indicador compartido: no participa en el layout ni cambia la geometría de
--- las tabs. Es el mismo fondo activo de siempre, pero ahora viaja entre ellas
--- y adopta exactamente el ancho de la tab seleccionada.
+-- Subrayado compartido: viaja entre las pestañas y toma el ancho de la activa, sin
+-- participar en el layout ni cambiar su geometría.
 local tabIndicator = Instance.new("Frame", main)
 tabIndicator.Name = "TabActiveIndicator"
 tabIndicator.Size = UDim2.fromOffset(0, 0)
 tabIndicator.Position = UDim2.fromOffset(0, 0)
 tabIndicator.BackgroundColor3 = C.accent
-tabIndicator.BackgroundTransparency = 0.15
+tabIndicator.BackgroundTransparency = 0
 tabIndicator.BorderSizePixel = 0
 tabIndicator.Active = false
-tabIndicator.ZIndex = 2
-Instance.new("UICorner", tabIndicator).CornerRadius = _G.NXDS.corner.sm
+tabIndicator.ZIndex = 4
 themed(tabIndicator, "BackgroundColor3", "accent")
 
 local function syncTabIndicator(animate)
@@ -5205,11 +5143,11 @@ local function syncTabIndicator(animate)
 	if scaleX <= 0 or scaleY <= 0 then return end
 	local targetPos = UDim2.fromOffset(
 		math.round((tabPos.X - mainPos.X) / scaleX),
-		math.round((tabPos.Y - mainPos.Y) / scaleY)
+		math.round((barPos.Y + barSize.Y - mainPos.Y) / scaleY) - 2
 	)
 	local targetSize = UDim2.fromOffset(
 		math.round(tabSize.X / scaleX),
-		math.round(tabSize.Y / scaleY)
+		2
 	)
 	if animate and ANIM.enabled then
 		motionTween(tabIndicator,
@@ -5224,20 +5162,13 @@ end
 local function paintTabs(animate)
 	for _, t in ipairs(tabs) do
 		local isActive = (t == activeTab)
-		local targetColor = isActive and C.onAccent or C.subtext
-		-- El indicador conserva la misma apariencia que antes tenía el botón
-		-- activo; el fondo del botón se deja transparente para que se vea viajar.
-		local targetBg = isActive and C.accent or C.bg
+		local targetColor = isActive and C.text or C.subtext
 		if animate and ANIM.enabled then
 			motionTween(t, _G.NXDS.motion.base, {
-				BackgroundColor3 = targetBg,
-				BackgroundTransparency = 1,
 				TextColor3 = targetColor,
 				TextTransparency = 0,
 			})
 		else
-			t.BackgroundColor3 = targetBg
-			t.BackgroundTransparency = 1
 			t.TextColor3 = targetColor
 			t.TextTransparency = 0
 		end
@@ -5255,42 +5186,43 @@ track(tabLayout:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(function
 end))
 track(main:GetPropertyChangedSignal("AbsoluteSize"):Connect(function() syncTabIndicator(false) end))
 
--- Tabs a todo el ancho: cada tab = ancho natural (texto + 24 px) + reparto igual
--- del espacio sobrante, así "Ajustes" termina en el borde derecho y se mantiene
--- la jerarquía (las tabs con texto largo siguen siendo más anchas). Si no caben,
--- vuelve al modo natural con scroll horizontal. Se recalcula al redimensionar.
--- En NXWin (no local de raíz).
+-- Pestañas de borde a borde y todas iguales. Si a alguna no le cabe el texto, cada una
+-- toma su ancho natural más un reparto igual de lo que sobra; y si ni así caben, la
+-- barra se desplaza. Se recalcula al redimensionar. En NXWin (no local de raíz).
 do
 	local TS_ = game:GetService("TextService")
-	local GAP = 6
 	local fitting = false
 	function NXWin.fitTabs()
 		if fitting then return end
 		fitting = true
 		local vis = {}
 		for _, t in ipairs(tabs) do if t.Visible then vis[#vis + 1] = t end end
-		local avail = main.Size.X.Offset - 24
+		local avail = main.Size.X.Offset
 		if avail <= 0 then avail = tabBar.AbsoluteSize.X end
 		local n = #vis
 		if n > 0 and avail > 0 then
-			local nat, sum = {}, 0
+			local nat, sum, mayor = {}, 0, 0
 			for i, t in ipairs(vis) do
-				local w = TS_:GetTextSize(t.Text, t.TextSize, t.Font, Vector2.new(1e4, 100)).X + 24
-				nat[i] = math.ceil(w); sum = sum + nat[i]
+				local w = TS_:GetTextSize(t.Text, t.TextSize, t.Font, Vector2.new(1e4, 100)).X + 16
+				nat[i] = math.ceil(w); sum = sum + nat[i]; mayor = math.max(mayor, nat[i])
 			end
-			local extra = avail - sum - GAP * (n - 1)
+			if mayor * n <= avail then
+				for i in ipairs(nat) do nat[i] = 0 end
+				sum = 0
+			end
+			local extra = avail - sum
 			if extra >= 0 then
 				local add = math.floor(extra / n)
 				local rem = extra - add * n
 				for i, t in ipairs(vis) do
 					t.AutomaticSize = Enum.AutomaticSize.None
 					-- El último absorbe el redondeo para cerrar exacto en el borde.
-					t.Size = UDim2.new(0, nat[i] + add + (i == n and rem or 0), 0, 28)
+					t.Size = UDim2.new(0, nat[i] + add + (i == n and rem or 0), 1, 0)
 				end
 				tabBar.CanvasPosition = Vector2.new(0, 0)
 			else
 				for _, t in ipairs(vis) do
-					t.Size = UDim2.new(0, 0, 0, 28)
+					t.Size = UDim2.new(0, 0, 1, 0)
 					t.AutomaticSize = Enum.AutomaticSize.X
 				end
 			end
@@ -5346,20 +5278,19 @@ local function createTab(name, page, onShow)
 	track(btn:GetPropertyChangedSignal("AutoButtonColor"):Connect(function()
 		if btn.AutoButtonColor then btn.AutoButtonColor = false end
 	end))
-	btn.Size = UDim2.new(0, 0, 0, 28)
+	btn.Size = UDim2.new(0, 0, 1, 0)
 	btn.AutomaticSize = Enum.AutomaticSize.X
 	btn.LayoutOrder = #tabs
 	btn.BackgroundColor3 = C.bg
 	btn.BackgroundTransparency = 1
 	btn.Text = name
 	btn.Font = Enum.Font.GothamMedium
-	btn.TextSize = 11
+	btn.TextSize = 12
 	btn.TextColor3 = C.subtext
 	btn.BorderSizePixel = 0
 	btn.ZIndex = 3
-	Instance.new("UICorner", btn).CornerRadius = _G.NXDS.corner.sm
 	local tp = Instance.new("UIPadding", btn)
-	tp.PaddingLeft = UDim.new(0, 12); tp.PaddingRight = UDim.new(0, 12)
+	tp.PaddingLeft = UDim.new(0, 8); tp.PaddingRight = UDim.new(0, 8)
 	-- Sin press-scale en tabs: el indicador mide AbsoluteSize de la tab y quedaría desalineado.
 	track(btn.MouseEnter:Connect(function()
 		if btn ~= activeTab then
@@ -9100,113 +9031,6 @@ do
 	task.wait()
 end
 
--- ====================== TOAST NOTIFICATION ======================
--- Notificación corta dentro de la ventana. Parent = main.
--- Todo en do..end: NO gasta locals de raíz.
-do
--- toast·nx·e5d07
-	local activeToast = nil
-	local activeTweens = {}
-	local TS = TweenService
-
-	_G.NXToast = function(iconKey, message)
-		for _, tw in ipairs(activeTweens) do
-			tw:Cancel()
-		end
-		activeTweens = {}
-		if activeToast and activeToast.Parent then
-			activeToast:Destroy()
-		end
-		activeToast = nil
-
-		local toast = Instance.new("Frame")
-		toast.Name = "NXToastFrame"
-		toast.Size = UDim2.new(0, 0, 0, 40)
-		toast.AnchorPoint = Vector2.new(0.5, 0)
-		toast.Position = UDim2.new(0.5, 0, 0, 6)
-		toast.ZIndex = 100
-		toast.ClipsDescendants = true
-		_G.NXDS.fondoAviso(toast)
-
-		local iconAsset = ""
-		if _G.NXIcons and type(_G.NXIcons) == "table" and iconKey then
-			iconAsset = _G.NXIcons[iconKey] or ""
-		end
-		local textOffset = 14
-		local img
-		if iconAsset ~= "" then
-			img = Instance.new("ImageLabel", toast)
-			img.Size = UDim2.fromOffset(20, 20)
-			img.AnchorPoint = Vector2.new(0, 0.5)
-			img.Position = UDim2.new(0, 12, 0.5, 0)
-			img.BackgroundTransparency = 1
-			img.Image = iconAsset
-			img.ImageColor3 = C.accent
-			img.ImageTransparency = 1
-			img.ScaleType = Enum.ScaleType.Fit
-			img.ZIndex = 101
-			themed(img, "ImageColor3", "accent")
-			textOffset = 38
-		end
-
-		local lbl = Instance.new("TextLabel", toast)
-		lbl.Size = UDim2.new(1, -(textOffset + 10), 1, 0)
-		lbl.Position = UDim2.new(0, textOffset, 0, 0)
-		lbl.BackgroundTransparency = 1
-		lbl.Font = Enum.Font.GothamMedium
-		lbl.TextSize = 13
-		lbl.TextColor3 = C.text
-		lbl.TextTransparency = 1
-		lbl.Text = message or "Copiado"
-		lbl.TextXAlignment = Enum.TextXAlignment.Left
-		lbl.TextTruncate = Enum.TextTruncate.AtEnd
-		lbl.ZIndex = 101
-		themed(lbl, "TextColor3", "text")
-
-		toast.Parent = main
-		activeToast = toast
-
-		local expandInfo = TweenInfo.new(0.3, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
-		local tw1 = TS:Create(toast, expandInfo, { Size = UDim2.new(0, 260, 0, 40) })
-		tw1:Play()
-		activeTweens[#activeTweens + 1] = tw1
-
-		task.delay(0.12, function()
-			if activeToast ~= toast then return end
-			local fadeInfo = TweenInfo.new(0.25, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
-			local tw2 = TS:Create(lbl, fadeInfo, { TextTransparency = 0 })
-			tw2:Play()
-			activeTweens[#activeTweens + 1] = tw2
-			if img then
-				local tw3 = TS:Create(img, fadeInfo, { ImageTransparency = 0 })
-				tw3:Play()
-				activeTweens[#activeTweens + 1] = tw3
-			end
-		end)
-
-		task.delay(2.2, function()
-			if activeToast ~= toast then return end
-			local fadeOut = TweenInfo.new(0.2, Enum.EasingStyle.Quad, Enum.EasingDirection.In)
-			local tw4 = TS:Create(lbl, fadeOut, { TextTransparency = 1 })
-			tw4:Play()
-			if img then
-				TS:Create(img, fadeOut, { ImageTransparency = 1 }):Play()
-			end
-			task.delay(0.15, function()
-				if activeToast ~= toast then return end
-				local shrink = TweenInfo.new(0.25, Enum.EasingStyle.Quint, Enum.EasingDirection.In)
-				local tw5 = TS:Create(toast, shrink, { Size = UDim2.new(0, 0, 0, 40) })
-				tw5:Play()
-				task.delay(0.3, function()
-					if activeToast == toast then activeToast = nil end
-					if toast and toast.Parent then toast:Destroy() end
-					activeTweens = {}
-				end)
-			end)
-		end)
-	end
-end
-
 -- ====================== JOIN TOAST · amigos · pantalla ======================
 -- Reemplaza la notificación nativa de Roblox "X se unió a ti".
 -- Mismo diseño que la bienvenida (lo dibuja _G.NXBienvenida, más abajo).
@@ -9274,7 +9098,7 @@ do
 	end))
 end
 
--- ====================== AVISOS · bienvenida y amigos ======================
+-- ====================== AVISOS · bienvenida, amigos y avisos cortos ======================
 -- "Welcome <nombre>". El nombre sale de store.welcomeName (Ajustes) y, si está
 -- vacío, del DisplayName. Solo cambia este texto: la cuenta no se toca.
 do
@@ -9336,28 +9160,34 @@ do
 	end
 
 	-- a = { texto, sub (opcional), id, progreso (opcional: textos que puede llegar a mostrar) }
+	-- Aviso corto: a = { corto = true, texto, icono (opcional), bajar (hueco del que ya está) }
 	local function dibujar(a)
 		local texto, sub = a.texto, a.sub
 		local ALTO, AV, MARGEN, TX = 64, 42, 24, 66
+		local TAM, FUENTE = 17, Enum.Font.GothamBold
+		if a.corto then
+			ALTO, AV, TX, TAM, FUENTE = 44, 20, a.icono and 44 or 16, 14, Enum.Font.GothamMedium
+		end
+		local y = -12 + (a.bajar or 0)
 		local function medir(txt, tam, fuente)
 			local ok, x = pcall(function()
 				return TextService:GetTextSize(txt, tam, fuente, Vector2.new(9999, 100)).X
 			end)
 			return ok and x or 180
 		end
-		local medida = medir(texto, 17, Enum.Font.GothamBold)
+		local medida = medir(texto, TAM, FUENTE)
 		if sub then medida = math.max(medida, medir(sub, 12, Enum.Font.GothamMedium)) end
 		for _, t in ipairs(a.progreso or {}) do medida = math.max(medida, medir(t, 17, Enum.Font.GothamBold)) end
 		local cam = workspace.CurrentCamera
-		local tope = math.max(200, math.min(440, ((cam and cam.ViewportSize.X) or 1280) - 48))
-		local ancho = math.clamp(math.ceil(medida) + TX + 26, math.min(240, tope), tope)
+		local tope = math.max(200, math.min(a.corto and 520 or 440, ((cam and cam.ViewportSize.X) or 1280) - 48))
+		local ancho = math.clamp(math.ceil(medida) + TX + 26, math.min(a.corto and 120 or 240, tope), tope)
 
 		-- El grupo lleva margen para que quepa la sombra.
 		local raiz = Instance.new("CanvasGroup")
 		raiz.Name = "Aviso"
 		raiz.AnchorPoint = Vector2.new(0.5, 0)
 		raiz.Size = UDim2.fromOffset(ancho + MARGEN * 2, ALTO + MARGEN * 2)
-		raiz.Position = UDim2.new(0.5, 0, 0, -36)
+		raiz.Position = UDim2.new(0.5, 0, 0, y - 24)
 		raiz.BackgroundTransparency = 1
 		raiz.GroupTransparency = 1
 
@@ -9398,10 +9228,17 @@ do
 		avatar.Position = UDim2.new(0, 12, 0.5, 0)
 		avatar.Size = UDim2.fromOffset(AV, AV)
 		avatar.BorderSizePixel = 0
-		_G.NXFoto(avatar, a.id)
 		avatar.ZIndex = 6
-		themed(avatar, "BackgroundColor3", "neutral")
-		redondo(avatar, UDim.new(1, 0))
+		if a.corto then                                   -- icono en vez de foto
+			avatar.BackgroundTransparency = 1
+			avatar.ScaleType = Enum.ScaleType.Fit
+			avatar.Image = a.icono or ""
+			themed(avatar, "ImageColor3", "accent")
+		else
+			_G.NXFoto(avatar, a.id)
+			themed(avatar, "BackgroundColor3", "neutral")
+			redondo(avatar, UDim.new(1, 0))
+		end
 		avatar.Parent = fondo
 
 		local function linea(nombre, txt, tam, fuente, rol, y, alto)
@@ -9421,7 +9258,7 @@ do
 			return lbl
 		end
 		local dosLineas = sub or a.progreso
-		local titulo = linea("Texto", texto, 17, Enum.Font.GothamBold, "text", dosLineas and 11 or 0, dosLineas and 22 or ALTO)
+		local titulo = linea("Texto", texto, TAM, FUENTE, "text", dosLineas and 11 or 0, dosLineas and 22 or ALTO)
 		local ui
 		if a.progreso then
 			local pct = linea("Porcentaje", "0%", 12, Enum.Font.GothamBold, "subtext", 37, 14)
@@ -9444,9 +9281,38 @@ do
 		raiz.Parent = avisos
 
 		-- Entrada suave, sin rebote. Con las animaciones apagadas aparece quieta.
-		motionTween(raiz, TweenInfo.new(0.5, Enum.EasingStyle.Quint, Enum.EasingDirection.Out),
-			{ GroupTransparency = 0, Position = UDim2.new(0.5, 0, 0, -12) })
+		motionTween(raiz, TweenInfo.new(a.corto and 0.3 or 0.5, Enum.EasingStyle.Quint, Enum.EasingDirection.Out),
+			{ GroupTransparency = 0, Position = UDim2.new(0.5, 0, 0, y) })
 		return raiz, ui
+	end
+
+	-- Avisos cortos ("Copiado", Shields, OPSEC): salen al momento, sin cola, y el nuevo
+	-- sustituye al anterior. Si ya hay un aviso grande en pantalla, se ponen debajo.
+	-- toast·nx·e5d07
+	local corto                                           -- { raiz, arriba }
+	_G.NXToast = function(iconKey, message)
+		if not gui.Enabled or not avisos.Parent or _G.NXEntrada.cerrando then return end
+		if corto then corto.raiz:Destroy(); corto = nil end
+		local icono = iconKey and _G.NXIcons and _G.NXIcons[iconKey]
+		if icono == "" then icono = nil end
+		local texto = tostring(message or "Copiado")
+		local grande = B.enCurso ~= nil or B.enPantalla
+		local ok, raiz = pcall(dibujar, { corto = true, texto = texto, icono = icono, bajar = grande and 72 or 0 })
+		if not ok then warn("[NX Analyzer] Aviso corto: " .. tostring(raiz)); return end
+		local este = { raiz = raiz, arriba = not grande }
+		corto = este
+		task.delay(#texto > 40 and 4.5 or 2.4, function()
+			if corto ~= este then return end
+			if raiz.Parent and gui.Enabled and ANIM.enabled then
+				local pos = raiz.Position
+				motionTween(raiz, TweenInfo.new(0.25, Enum.EasingStyle.Quad, Enum.EasingDirection.In),
+					{ GroupTransparency = 1, Position = pos - UDim2.fromOffset(0, 16) })
+				task.wait(0.28)
+				if corto ~= este then return end
+			end
+			corto = nil
+			raiz:Destroy()
+		end)
 	end
 
 	-- Aviso con progreso del análisis rápido, en el mismo sitio que los de amigos (que
@@ -9454,6 +9320,7 @@ do
 	function B.progreso(plr, soloTexto)
 		if B.enCurso then B.enCurso.quitar() end
 		if ocupado then saltar = true end                 -- el que esté en pantalla sale ya
+		if corto and corto.arriba then corto.raiz:Destroy(); corto = nil end
 		local nombre = B.limpiar(plr.DisplayName)
 		if nombre == "" then nombre = plr.Name end
 		local hecho, fallo = nombre .. " analyzed", "Couldn't analyze " .. nombre
@@ -9516,7 +9383,8 @@ do
 				local a = table.remove(cola, 1)
 				saltar = false
 				precargar(a.id)
-				while B.enCurso and gui.Parent do task.wait(0.1) end   -- el progreso ocupa el sitio
+				-- El progreso, o un aviso corto, ocupa el sitio.
+				while (B.enCurso or (corto and corto.arriba)) and gui.Parent do task.wait(0.1) end
 				local raiz
 				if gui.Enabled and avisos.Parent and not saltar and not _G.NXEntrada.cerrando and permitido(a) and (not a.plr or a.plr.Parent) then
 					local ok, res = pcall(dibujar, a)
@@ -9528,6 +9396,7 @@ do
 					table.insert(cola, math.min(2, #cola + 1), a)
 				end
 				if raiz then
+					B.enPantalla = true
 					local t0 = os.clock()
 					while raiz.Parent and not saltar and permitido(a) and os.clock() - t0 < (#cola > 0 and 2.8 or 4.8) do
 						task.wait(0.05)
@@ -9538,6 +9407,7 @@ do
 						if ANIM.enabled then task.wait(0.36) end
 					end
 					raiz:Destroy()
+					B.enPantalla = false
 				end
 			end
 			ocupado = false
@@ -13887,11 +13757,17 @@ resizeGrip.AutoButtonColor = false
 resizeGrip.BorderSizePixel = 0
 resizeGrip.ZIndex = 5
 do
+	local minimizada = false
 	local function syncResizeGrip()
 		resizeGrip.Position = UDim2.new(
 			main.Position.X.Scale, main.Position.X.Offset + main.Size.X.Offset + 2,
 			main.Position.Y.Scale, main.Position.Y.Offset + main.Size.Y.Offset + 2
 		)
+		local mini = main.Size.Y.Offset <= 60            -- minimizada no se redimensiona
+		if mini ~= minimizada then                       -- solo al cambiar: la entrada también lo oculta
+			minimizada = mini
+			resizeGrip.Visible = not mini
+		end
 	end
 	syncResizeGrip()
 	track(main:GetPropertyChangedSignal("Position"):Connect(syncResizeGrip))
@@ -14443,6 +14319,9 @@ do
 		{ "Modificado", {
 			"Aspecto de cristal con relieve en las ventanas y la barra superior.",
 			"Ayu es la paleta por defecto; si ya tenías una guardada, se conserva.",
+			"Nueva cabecera: buscador siempre abierto, unido a Analizar, y pestañas subrayadas.",
+			"El escudo muestra cuántas protecciones están activas.",
+			"Lista de jugadores: total junto al título y buscador siempre abierto.",
 			"Títulos de categoría con un solo color, según la paleta.",
 			"Las tags usan los mismos nombres que los roles de Discord.",
 			"Nuevo diseño de las tags sobre la cabeza, con una máscara y corona para el owner.",
@@ -14460,6 +14339,7 @@ do
 			"Análisis muestra primero las puntuaciones.",
 			"Lista de jugadores en orden alfabético.",
 			"Notificaciones con el mismo fondo que los menús.",
+			"Los avisos cortos salen arriba en la pantalla, con los demás, y no dentro de la ventana.",
 			"Roblox ya no traduce por su cuenta los textos del Analyzer.",
 			"Fotos de perfil más fiables: si una falla, se vuelve a pedir.",
 			"\"Probar\" respeta el interruptor de la bienvenida.",
@@ -14505,7 +14385,7 @@ do
 	end
 
 	local function abrirSeccion()
-		if main.Size.Y.Offset <= 40 then NXWin.toggleCollapse() end   -- estaba minimizada
+		if main.Size.Y.Offset <= 46 then NXWin.toggleCollapse() end   -- estaba minimizada
 		local v = Instance.new("Frame")
 		v.Name = "Novedades"
 		v.Position = UDim2.fromOffset(12, 48)
@@ -16438,7 +16318,7 @@ end
 	local PRISM = {
 		neonBorder   = true,
 		titleShimmer = true,
-		headerLine   = true,
+		headerLine   = false,
 		glassBlur    = false,
 		popOpen      = true,
 		ripple       = true,
@@ -18665,21 +18545,48 @@ end)()
 	-- ====================== ENCABEZADO ======================
 	local encabezado = Instance.new("Frame", ventana)
 	encabezado.Name = "Encabezado"
-	encabezado.Size = UDim2.new(1, 0, 0, 38)
+	encabezado.Size = UDim2.new(1, 0, 0, 46)
 	encabezado.BorderSizePixel = 0
 	encabezado.BackgroundTransparency = 1
 	Instance.new("UICorner", encabezado).CornerRadius = UDim.new(0, 12)
 
+	-- Título y, a su lado, cuántos jugadores hay (o cuántos coinciden al buscar).
 	local titulo = Instance.new("TextLabel", encabezado)
-	titulo.Size = UDim2.new(1, -110, 1, 0)
-	titulo.Position = UDim2.new(0, 14, 0, 0)
+	titulo.Size = UDim2.new(0, 0, 1, 0)
+	titulo.AutomaticSize = Enum.AutomaticSize.X
 	titulo.BackgroundTransparency = 1
 	titulo.Font = Enum.Font.GothamBold
-	titulo.Text = "Jugadores: 0"
-	titulo.TextSize = 15
-	titulo.TextXAlignment = Enum.TextXAlignment.Left
-	titulo.TextTruncate = Enum.TextTruncate.AtEnd
-	pthemed(titulo, "TextColor3", "accent")
+	titulo.Text = "Jugadores"
+	titulo.TextSize = 16
+	pthemed(titulo, "TextColor3", "text")
+	local cuenta = Instance.new("TextLabel")
+	do
+		local fila = Instance.new("Frame", encabezado)
+		fila.Name = "Titulo"
+		fila.Position = UDim2.fromOffset(12, 0)
+		fila.Size = UDim2.new(1, -88, 1, 0)
+		fila.BackgroundTransparency = 1
+		local lay = Instance.new("UIListLayout", fila)
+		lay.FillDirection = Enum.FillDirection.Horizontal
+		lay.VerticalAlignment = Enum.VerticalAlignment.Center
+		lay.SortOrder = Enum.SortOrder.LayoutOrder
+		lay.Padding = UDim.new(0, 10)
+		titulo.Parent = fila
+		cuenta.Name = "Cuenta"
+		cuenta.LayoutOrder = 1
+		cuenta.Size = UDim2.fromOffset(0, 18)
+		cuenta.AutomaticSize = Enum.AutomaticSize.X
+		cuenta.BorderSizePixel = 0
+		cuenta.Font = Enum.Font.GothamMedium
+		cuenta.TextSize = 12
+		cuenta.Text = "0"
+		pthemed(cuenta, "BackgroundColor3", "surface")
+		pthemed(cuenta, "TextColor3", "text")
+		Instance.new("UICorner", cuenta).CornerRadius = UDim.new(1, 0)
+		local pad = Instance.new("UIPadding", cuenta)
+		pad.PaddingLeft, pad.PaddingRight = UDim.new(0, 8), UDim.new(0, 8)
+		cuenta.Parent = fila
+	end
 
 	-- ====================== CONTROLES DE VENTANA (estilo navegador, blindados) ======================
 	-- Contenedor anclado a la derecha; 3 botones en fila: minimizar, pantalla
@@ -18689,18 +18596,18 @@ end)()
 	local controles = Instance.new("Frame", encabezado)
 	controles.Name = "Controles"
 	controles.AnchorPoint = Vector2.new(1, 0.5)
-	controles.Position = UDim2.new(1, -8, 0.5, 0)
-	controles.Size = UDim2.new(0, 24*2 + 6, 0, 24)
+	controles.Position = UDim2.new(1, -4, 0.5, 0)
+	controles.Size = UDim2.fromOffset(30 * 2 + 4, 30)
 	controles.BackgroundTransparency = 1
 	local layoutCtrl = Instance.new("UIListLayout", controles)
 	layoutCtrl.FillDirection = Enum.FillDirection.Horizontal
-	layoutCtrl.Padding = UDim.new(0, 6)
+	layoutCtrl.Padding = UDim.new(0, 4)
 	layoutCtrl.SortOrder = Enum.SortOrder.LayoutOrder
 	layoutCtrl.VerticalAlignment = Enum.VerticalAlignment.Center
 
 	local function crearControl(orden, baseRole, onClick, noBubble)
 		local b = Instance.new("TextButton", controles)
-		b.Size = UDim2.new(0, 24, 0, 24)
+		b.Size = UDim2.fromOffset(30, 30)
 		b.LayoutOrder = orden
 		b.AutoButtonColor = false
 		b.Text = ""
@@ -18737,7 +18644,7 @@ end)()
 	local function aplicarVentana(animar)
 		local size = NORMAL_SIZE
 		if minimizado then
-			size = UDim2.new(size.X.Scale, size.X.Offset, 0, 38)
+			size = UDim2.new(size.X.Scale, size.X.Offset, 0, 46)
 		end
 		local dur = animar == false and 0 or 0.3
 		local info = TweenInfo.new(dur, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
@@ -18756,25 +18663,31 @@ end)()
 		local bar = Instance.new("Frame", minBtn)
 		bar.AnchorPoint = Vector2.new(0.5, 0.5)
 		bar.Position = UDim2.new(0.5, 0, 0.5, 0)
-		bar.Size = UDim2.new(0, 11, 0, 2)
+		bar.Size = UDim2.fromOffset(13, 2)
 		bar.BorderSizePixel = 0
 		Instance.new("UICorner", bar).CornerRadius = UDim.new(1, 0)
-		pthemed(bar, "BackgroundColor3", "text")
+		pthemed(bar, "BackgroundColor3", "subtext")
+		minBtn.MouseEnter:Connect(function()
+			TweenService:Create(bar, TweenInfo.new(0.12), { BackgroundColor3 = col("text") }):Play()
+		end)
+		minBtn.MouseLeave:Connect(function()
+			TweenService:Create(bar, TweenInfo.new(0.16), { BackgroundColor3 = col("subtext") }):Play()
+		end)
 	end
 
-	-- (2) Cerrar: X dibujada con dos Frames rotados, blanca sobre rojo.
+	-- (2) Cerrar: gris en reposo y roja con el ratón encima.
 	local cerrarBtn = crearControl(2, "bad", function()
 		vivo = false
 		_G.NXEntrada.salir(gui, 16, { ventana }, function() gui:Destroy() end)
 	end)
 	do
 		local closeIco = Instance.new("ImageLabel", cerrarBtn)
-		closeIco.Size = UDim2.fromOffset(20, 20)
+		closeIco.Size = UDim2.fromOffset(24, 24)
 		closeIco.AnchorPoint = Vector2.new(0.5, 0.5)
 		closeIco.Position = UDim2.new(0.5, 0, 0.5, 0)
 		closeIco.BackgroundTransparency = 1
 		closeIco.Image = (_G.NXIcons and _G.NXIcons.close and _G.NXIcons.close ~= "" and _G.NXIcons.close) or ""
-		closeIco.ImageColor3 = Color3.fromRGB(255, 255, 255)
+		pthemed(closeIco, "ImageColor3", "subtext")
 		closeIco.ScaleType = Enum.ScaleType.Fit
 		closeIco.ZIndex = cerrarBtn.ZIndex + 1
 		if closeIco.Image == "" then
@@ -18796,28 +18709,24 @@ end)()
 	do
 		local cIco = cerrarBtn:FindFirstChildOfClass("ImageLabel")
 		cerrarBtn.MouseEnter:Connect(function()
-			TweenService:Create(cIco, TweenInfo.new(0.12), { ImageColor3 = Color3.fromRGB(255, 80, 80) }):Play()
+			TweenService:Create(cIco, TweenInfo.new(0.12), { ImageColor3 = col("bad") }):Play()
 		end)
 		cerrarBtn.MouseLeave:Connect(function()
-			TweenService:Create(cIco, TweenInfo.new(0.16), { ImageColor3 = Color3.fromRGB(255, 255, 255) }):Play()
+			TweenService:Create(cIco, TweenInfo.new(0.16), { ImageColor3 = col("subtext") }):Play()
 		end)
 	end
 
-	-- ====================== BÚSQUEDA EXPANDABLE ======================
+	-- ====================== BÚSQUEDA (siempre abierta) ======================
 	local cajaBusqueda
 	do
-		local SEARCH_COLLAPSED_W = 36
-		local SEARCH_EXPANDED_W_SCALE = 1
-		local SEARCH_EXPANDED_W_OFFSET = -20
-
 		local searchContainer = Instance.new("Frame", ventana)
 		searchContainer.Name = "SearchContainer"
-		searchContainer.Size = UDim2.fromOffset(SEARCH_COLLAPSED_W, 34)
-		searchContainer.Position = UDim2.new(0, 8, 0, 44)
+		searchContainer.Size = UDim2.new(1, -24, 0, 36)
+		searchContainer.Position = UDim2.fromOffset(12, 48)
 		searchContainer.BackgroundColor3 = col("input")
 		searchContainer.BorderSizePixel = 0
 		searchContainer.ClipsDescendants = true
-		Instance.new("UICorner", searchContainer).CornerRadius = UDim.new(0, 12)
+		Instance.new("UICorner", searchContainer).CornerRadius = UDim.new(0, 8)
 		pthemed(searchContainer, "BackgroundColor3", "input")
 
 		local cajaStroke = Instance.new("UIStroke", searchContainer)
@@ -18829,7 +18738,7 @@ end)()
 		local lupaBtn = Instance.new("ImageButton", searchContainer)
 		lupaBtn.Name = "LupaBtn"
 		lupaBtn.Size = UDim2.fromOffset(18, 18)
-		lupaBtn.Position = UDim2.new(0, 10, 0.5, -9)
+		lupaBtn.Position = UDim2.new(0, 12, 0.5, -9)
 		lupaBtn.BackgroundTransparency = 1
 		lupaBtn.ImageColor3 = col("subtext")
 		lupaBtn.AutoButtonColor = false
@@ -18850,7 +18759,7 @@ end)()
 		cajaBusqueda.Name = "CajaBusqueda"
 		cajaBusqueda.Size = UDim2.new(1, -76, 1, 0)
 		cajaBusqueda.Position = UDim2.new(0, 38, 0, 0)
-		cajaBusqueda.PlaceholderText = "Buscar en el servidor o en todo Roblox"
+		cajaBusqueda.PlaceholderText = "Buscar jugador..."
 		cajaBusqueda.Font = Enum.Font.Gotham
 		cajaBusqueda.TextSize = 13
 		cajaBusqueda.BackgroundTransparency = 1
@@ -18858,10 +18767,7 @@ end)()
 		cajaBusqueda.ClearTextOnFocus = false
 		cajaBusqueda.Text = ""
 		cajaBusqueda.TextXAlignment = Enum.TextXAlignment.Left
-		cajaBusqueda.TextTransparency = 1
 		cajaBusqueda.ClipsDescendants = true
-		cajaBusqueda.Active = false
-		cajaBusqueda.Interactable = false
 		pthemed(cajaBusqueda, "TextColor3", "text")
 		pthemed(cajaBusqueda, "PlaceholderColor3", "subtext")
 		local padBusqueda = Instance.new("UIPadding", cajaBusqueda)
@@ -18869,12 +18775,11 @@ end)()
 
 		local closeBtn = Instance.new("ImageButton", searchContainer)
 		closeBtn.Name = "SearchCloseBtn"
-		closeBtn.Size = UDim2.fromOffset(24, 24)
+		closeBtn.Size = UDim2.fromOffset(20, 20)
 		closeBtn.AnchorPoint = Vector2.new(0.5, 0.5)
-		closeBtn.Position = UDim2.new(1, -22, 0.5, 0)
+		closeBtn.Position = UDim2.new(1, -20, 0.5, 0)
 		closeBtn.BackgroundTransparency = 1
 		closeBtn.AutoButtonColor = false
-		closeBtn.ImageTransparency = 1
 		closeBtn.Visible = false
 		closeBtn.ZIndex = searchContainer.ZIndex + 2
 		closeBtn.ScaleType = Enum.ScaleType.Fit
@@ -18908,122 +18813,36 @@ end)()
 			}):Play()
 		end))
 
-		local expanded = false
-		local expandTw, collapseTw, textTw
-
-		local function expandSearch()
-			if expanded then return end
-			expanded = true
-			if collapseTw then pcall(function() collapseTw:Cancel() end) end
-			local info = TweenInfo.new(0.3, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
-			expandTw = TweenService:Create(searchContainer, info, {
-				Size = UDim2.new(SEARCH_EXPANDED_W_SCALE, SEARCH_EXPANDED_W_OFFSET, 0, 34)
-			})
-			expandTw:Play()
-			cajaBusqueda.Active = true
-			cajaBusqueda.Interactable = true
-			textTw = TweenService:Create(cajaBusqueda, info, { TextTransparency = 0 })
-			textTw:Play()
-			TweenService:Create(cajaStroke, info, { Transparency = 0.1, Color = col("accent"), Thickness = 1.5 }):Play()
-			TweenService:Create(lupaBtn, info, { ImageColor3 = col("accent") }):Play()
-			closeBtn.Visible = true
-			TweenService:Create(closeBtn, info, { ImageTransparency = 0 }):Play()
-			task.delay(0.32, function()
-				if expanded and cajaBusqueda and cajaBusqueda.Parent then
-					cajaBusqueda:CaptureFocus()
-				end
-			end)
+		-- Borde y lupa según el estado: escribiendo, con el ratón encima o en reposo.
+		local escribiendo, encima = false, false
+		local function pintar(dur)
+			local nxt = _G.NXTheme
+			local isGlow = nxt and nxt.isGlow and nxt.isGlow()
+			local vivo = escribiendo or encima or isGlow
+			local info = TweenInfo.new(dur, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
+			TweenService:Create(cajaStroke, info, {
+				Color = vivo and col("accent") or col("border"),
+				Transparency = escribiendo and 0.1 or (isGlow and 0.35) or 0.4,
+				Thickness = isGlow and 1.5 or 1,
+			}):Play()
+			TweenService:Create(lupaBtn, info, { ImageColor3 = vivo and col("accent") or col("subtext") }):Play()
 		end
 
-		local function collapseSearch(force)
-			if not expanded then return end
-			if not force and cajaBusqueda.Text ~= "" then return end
-			if force then cajaBusqueda.Text = "" end
-			expanded = false
-			cajaBusqueda.Active = false
-			cajaBusqueda.Interactable = false
-			if expandTw then pcall(function() expandTw:Cancel() end) end
-			local info = TweenInfo.new(0.25, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
-			collapseTw = TweenService:Create(searchContainer, info, {
-				Size = UDim2.fromOffset(SEARCH_COLLAPSED_W, 34)
-			})
-			collapseTw:Play()
-			textTw = TweenService:Create(cajaBusqueda, info, { TextTransparency = 1 })
-			textTw:Play()
-			TweenService:Create(cajaStroke, info, { Transparency = 0.7, Color = col("border"), Thickness = 1 }):Play()
-			TweenService:Create(lupaBtn, info, { ImageColor3 = col("subtext") }):Play()
-			TweenService:Create(closeBtn, info, { ImageTransparency = 1 }):Play()
-			task.delay(0.25, function()
-				if not expanded then closeBtn.Visible = false end
-			end)
-		end
-
+		-- La X solo aparece cuando hay algo que borrar.
+		ltrack(cajaBusqueda:GetPropertyChangedSignal("Text"):Connect(function()
+			closeBtn.Visible = cajaBusqueda.Text ~= ""
+		end))
 		_G.NXDS.press(closeBtn)
 		ltrack(closeBtn.MouseButton1Click:Connect(function()
-			cajaBusqueda:ReleaseFocus()
-			collapseSearch(true)
+			cajaBusqueda.Text = ""
+			cajaBusqueda:CaptureFocus()
 		end))
-
-		_G.NXDS.press(lupaBtn)
-		ltrack(lupaBtn.MouseButton1Click:Connect(function()
-			if not expanded then
-				expandSearch()
-			else
-				cajaBusqueda:CaptureFocus()
-			end
-		end))
-
-		ltrack(searchContainer.InputBegan:Connect(function(input)
-			if input.UserInputType == Enum.UserInputType.MouseButton1
-				or input.UserInputType == Enum.UserInputType.Touch then
-				if not expanded then
-					expandSearch()
-				end
-			end
-		end))
-
-		ltrack(cajaBusqueda.FocusLost:Connect(function(enterPressed)
-			if not enterPressed then
-				task.delay(0.2, function()
-					if cajaBusqueda.Text == "" then
-						collapseSearch()
-					end
-				end)
-			end
-		end))
-
-		ltrack(UserInputService.InputBegan:Connect(function(input, gpe)
-			if gpe then return end
-			if input.KeyCode == Enum.KeyCode.Escape and expanded then
-				cajaBusqueda:ReleaseFocus()
-				collapseSearch(true)
-			end
-		end))
-
-		ltrack(searchContainer.MouseEnter:Connect(function()
-			if expanded then return end
-			local nxt = _G.NXTheme
-			local isGlow = nxt and nxt.isGlow and nxt.isGlow()
-			TweenService:Create(cajaStroke, TweenInfo.new(0.2, Enum.EasingStyle.Quint), {
-				Transparency = isGlow and 0.15 or 0.4, Color = col("accent")
-			}):Play()
-			TweenService:Create(lupaBtn, TweenInfo.new(0.2, Enum.EasingStyle.Quint), {
-				ImageColor3 = col("accent")
-			}):Play()
-		end))
-		ltrack(searchContainer.MouseLeave:Connect(function()
-			if expanded then return end
-			local nxt = _G.NXTheme
-			local isGlow = nxt and nxt.isGlow and nxt.isGlow()
-			TweenService:Create(cajaStroke, TweenInfo.new(0.25, Enum.EasingStyle.Quint), {
-				Transparency = isGlow and 0.35 or 0.7, Color = isGlow and col("accent") or col("border")
-			}):Play()
-			if not isGlow then
-				TweenService:Create(lupaBtn, TweenInfo.new(0.25, Enum.EasingStyle.Quint), {
-					ImageColor3 = col("subtext")
-				}):Play()
-			end
-		end))
+		ltrack(lupaBtn.MouseButton1Click:Connect(function() cajaBusqueda:CaptureFocus() end))
+		ltrack(cajaBusqueda.Focused:Connect(function() escribiendo = true; pintar(0.2) end))
+		ltrack(cajaBusqueda.FocusLost:Connect(function() escribiendo = false; pintar(0.2) end))
+		ltrack(searchContainer.MouseEnter:Connect(function() encima = true; pintar(0.2) end))
+		ltrack(searchContainer.MouseLeave:Connect(function() encima = false; pintar(0.2) end))
+		pintar(0)
 
 		local searchGrad = Instance.new("UIGradient", searchContainer)
 		searchGrad.Rotation = 90
@@ -19047,25 +18866,10 @@ end)()
 					NumberSequenceKeypoint.new(0.5, 0.96),
 					NumberSequenceKeypoint.new(1, 1),
 				})
-				if expanded then
-					cajaStroke.Transparency = 0.1
-					cajaStroke.Color = col("accent")
-					cajaStroke.Thickness = 1.5
-				else
-					cajaStroke.Color = col("accent")
-					cajaStroke.Transparency = 0.35
-					cajaStroke.Thickness = 1.5
-					lupaBtn.ImageColor3 = col("accent")
-				end
 			else
 				searchGrad.Transparency = NumberSequence.new(1)
-				if not expanded then
-					cajaStroke.Transparency = 0.7
-					cajaStroke.Color = col("border")
-					cajaStroke.Thickness = 1
-					lupaBtn.ImageColor3 = col("subtext")
-				end
 			end
+			pintar(0)
 		end)
 	end
 
@@ -19073,8 +18877,8 @@ end)()
 
 	-- ====================== PANEL DE SUGERENCIAS ======================
 	local panelSugerencias = Instance.new("Frame", ventana)
-	panelSugerencias.Size = UDim2.new(1, -16, 0, 0)
-	panelSugerencias.Position = UDim2.new(0, 8, 0, 84)
+	panelSugerencias.Size = UDim2.new(1, -24, 0, 0)
+	panelSugerencias.Position = UDim2.fromOffset(12, 88)
 	panelSugerencias.BorderSizePixel = 0
 	panelSugerencias.Visible = false
 	panelSugerencias.ZIndex = 5
@@ -19093,8 +18897,9 @@ end)()
 
 	-- ====================== ÁREA DE TARJETAS ======================
 	local scroll = Instance.new("ScrollingFrame", ventana)
-	scroll.Size = UDim2.new(1, -8, 1, -90)
-	scroll.Position = UDim2.new(0, 4, 0, 86)
+	scroll.Size = UDim2.new(1, -8, 1, -94)
+	scroll.Position = UDim2.new(0, 4, 0, 90)
+	Instance.new("UISizeConstraint", scroll)          -- minimizada: su alto no baja de 0
 	scroll.BackgroundTransparency = 1
 	scroll.BorderSizePixel = 0
 	scroll.ScrollBarThickness = 5
@@ -19396,9 +19201,9 @@ end)()
 		local total = 0
 		for _ in pairs(tarjetas) do total = total + 1 end
 		if hayFiltro then
-			titulo.Text = "Jugadores: " .. #jugadoresVisibles .. " / " .. total
+			cuenta.Text = #jugadoresVisibles .. "/" .. total
 		else
-			titulo.Text = "Jugadores: " .. total
+			cuenta.Text = tostring(total)
 		end
 	end
 
@@ -20121,7 +19926,7 @@ end)()
 			end)
 		end
 
-		panelSugerencias.Size = UDim2.new(1, -16, 0, maxMostrar * ALTO_FILA)
+		panelSugerencias.Size = UDim2.new(1, -24, 0, maxMostrar * ALTO_FILA)
 		panelSugerencias.Visible = true
 	end
 
