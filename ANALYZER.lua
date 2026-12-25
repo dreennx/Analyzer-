@@ -974,7 +974,7 @@ do
 		for _, s in ipairs(K.sitios) do
 			pcall(function()
 				for _, ch in ipairs(s:GetChildren()) do
-					if ch ~= menos and ch.Name == nombre and ch:IsA("ScreenGui") then
+					if ch ~= menos and ch.Name == nombre and (ch:IsA("ScreenGui") or ch:IsA("Folder")) then
 						ch:Destroy()
 						n = n + 1
 					end
@@ -1009,8 +1009,7 @@ end
 -- limpiarlos, p. ej. una ejecución que falló a medias) y una Lista anterior. El
 -- do...end libera sus registros al cerrar (no gasta locals de raíz).
 do
-	local o = playerGui:FindFirstChild("NXHeadTags")
-	if o then o:Destroy() end
+	_G.NXCapa.limpiar("NXHeadTags")
 	_G.NXCapa.limpiar("ListaJugadoresModerna")
 end
 
@@ -8811,7 +8810,6 @@ do
 		{ "negro_bg",    "Fondo Black And White..png" },
 		{ "rosa_bg",     "Fondo Rosa.png" },
 		{ "tag_icon",    "Icono Tag.png" },
-		{ "wifi",        "Wifi Icon.png" },
 		{ "joinHover",   "Hover boton unirse.png" },
 	}
 	local ICON_VER = 3
@@ -8837,6 +8835,152 @@ do
 	local _iv_sig = string.char(100,114,101,101,110,110,120) .. "/" .. tostring(ICON_VER)
 	_G.NXIconVer = ICON_VER
 	_G.NXIconDefs = {}
+	-- Iconos que van dentro del script (icons8.com): salen al momento y sin descargas.
+	local function incluido(key, ver, datos)
+		_G.NXIcons[key] = ""
+		if not (loadIcon and hasFS) then return end
+		local ok, err = pcall(function()
+			local abc = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+			local val, out, n, bits = {}, {}, 0, 0
+			for i = 1, #abc do val[abc:byte(i)] = i - 1 end
+			for i = 1, #datos do
+				local v = val[datos:byte(i)]
+				if v then
+					n = n * 64 + v
+					bits = bits + 6
+					if bits >= 8 then
+						bits = bits - 8
+						local d = 2 ^ bits
+						out[#out + 1] = string.char(math.floor(n / d))
+						n = n % d
+					end
+				end
+			end
+			local png, ruta = table.concat(out), "NX_icon_" .. key .. "_v" .. ver .. ".png"
+			if not (isfile(ruta) and readfile(ruta) == png) then writefile(ruta, png) end
+			_G.NXIcons[key] = loadIcon(ruta)
+		end)
+		if not ok then warn("[NXIcons] " .. key .. ": " .. tostring(err)) end
+	end
+	incluido("mascara", 1,                                -- "Anonymous Mask", para las tags
+		"iVBORw0KGgoAAAANSUhEUgAAAIAAAACACAQAAABpN6lAAAAUoElEQVR42t2deZQfVZXHP6+qeksn6XQ2skuALIREIFGBCAwSUIYMICjLKOjhMJ"
+		.. "KDjDBHZdQZdJjBUZlRcNwQdRA5CDgIIiI7aMgxkS1gIMRkQsxGSNJJSC/pTnf/qr7zR71fdf32+m1JmFfn5KR/v/q9evf77r3vvnvvu2XEAWsG"
+		.. "MBiM/UuED08PQfab9J1En4d31mWoRvUm2uBYIoIq+3IwFjbVDoz6AGBwMICfMdAGRjCeMYzmMMbQRhsjaKGFFjxcXBx8AlLsp59euulmLx100M"
+		.. "EudtLJYAYYDiKoHojaAhASHsTmegzTmM10jmI6ExnLcJoq6HeAHjp4k02sYQ3r2Mz+GBBBNRxRKwDCGfHtX+3MYT7HMY93Mb7o7wYZJEVAQIBw"
+		.. "MDh4eDTgFoFjG2t4jhW8TIf9zKuUH6oHwOBGcz6SBZzCycxlYs59PexmJzvYxk462E0ne9lHP/0M4OMTEOBicGmkkSaGMYLRjGUsE5jMYUxkDK"
+		.. "1Zfe7mTzzNk6y00HtZQldnAEL1Fj56Kos4m5OYknHHXjaxlrWsYSsb2cO+KoBuZTTTOYp5zGUmU3Biq8TrPMYDLAfALU/dVgqAwbGkT2YxF3AS"
+		.. "I2NsvYE/8RwrWce2PJCZaPEbWgCzl8vMf7PZu5WjWMBCTmAWDdGnL3A3v+CtMkFQ+ZeRJ4RcnaW7tFtDbZPu0RIdY7/H3uXJkytHRlRxGTm2Ly"
+		.. "f6zNFcXaMn1BWNYKdu1kz73ETPK38YrhAarc/olRjpr+tmna7hGWS7saHW9jJy5MVgPkLXaJl8O5YefV+HW4BqDEBI/ETdoC0R6Vv0PS1SU4zw"
+		.. "aue6XCDSZL5PP1KnHdXb+qIaoxHXBICQrDZ9WTsi4p/RJ9Vuv/eSMl0dLkeeffbh+obetqN7Qe8pDUF5c3+51tvO9+vnOiX67uCRngmDa0G4TY"
+		.. "Ed5VWlBCH53B+vZyzxA7pD7440wqFAeiYvIHSqVkryJX1dphgESef+S+qz5D+s90TzziF5hSC06FZJA5LOKCYIpTrzhCbrcUmBpLX6sCXeOUSJ"
+		.. "H5o2I/RdSb4ut3TkvbyiRoJLioXcy1TAcDM30B2z/g7l5tOAzxqIDLYCzSu6wfE5m1/SAmxlCY8A7juAeCLrsaX0bV4R8sV0S/4yPsZWPPx3DP"
+		.. "lxozqoDABDwBRaCPgDZ9KPR4p3WnNKA+AU7aAX4fAa/TS8A8mvEgCBJboNU7U/72ADoMo4YJAU0IB4Z7bQq5SqXAQG8YHGermk6948uyRWAUAK"
+		.. "aOad2rxqOEARAE3/nwEobgn2Mwi0HEIikI4ZJYsUuaVFwCvhj09zgBJEgIwdWk0jN3kc74rIy4xB1I0DGnEIMAWIcnDwc0h2a7pjcDD4BIBHO8"
+		.. "OATjpt/2EoRpUqweIApOgHGmmgv4BnOLBzMIapTKIVsYfN/AU/+l5VL2Whh3caizmDYxhDE9DLTl5nGU+x1t7lF6RusDKvsBEyWiVpk4bbv3P9"
+		.. "BOg9+hf9XtutD0aS+rRa39VJGRvTSje14bZ7vn6svcrXevWELpYXuW0yx/ffklTcMVZqCC9IekvtWQCED2vW5VoWIzy7Pa2PqKFiEBxL/Gl6UI"
+		.. "NRn1u1Qo/rKb0U80xKL+r8aNLiANwpSTqumFvMK6rYRB/QSGPONgku44vMiZTlOl5nM29jmMgcjmcUcDqn8yrf5076ytxIp8MuJ3Md59rPdnIP"
+		.. "v+RVOqOw69GcyQXMBRbwAPdxLW9laaoGwC+xiyk6B+hxSfs0NYahI3SUHo3Qf16f1ZysGZ6kz2hVdMcaXaWWDLEp7YVC8/SLqIf1+oIOi7nCh+"
+		.. "azUedrWeQFbpCJRuIK/VJSv2YX44BS3sBfSerXjKgLI6PhesM+8il9KCsC5EUO6gZ9RE9HJKzWpYmEIRSucbpFvfaX/6urNSKP99nIjRxdl2ub"
+		.. "pDfUFAPAEfq1pN7Y6MsEwBO6W5KvY2MAoJF6U9Ibuii6L1sBmWiuz9BvIxCetY50t8TcX6HNUdDlWhtt8goAl/ZLT9E1OjpDCzhCj0jq0fRqAP"
+		.. "ixJOmk2LCN0DG6Uu0xT3yxoaHT9LglyNetGlMAgnDu5kX3duvrGleU+NwVKVuAn5LUmSHAZQNwiyRpUd6HuGUsZOdHkcQNOjvPohr+/Xn12Lvu"
+		.. "15yExA+5wp0cAJZK2qOJeZ6XGICvSpL+JotcJ/HAhkBo0heiyN31WcEKI6MJesw639frgrKIL2zHLJfUoXHVAPAlSdJFxTzrGbAMXW7OqoyO1p"
+		.. "OWyAUZbOkJfc+C8121xayAIXU3dDmJAXhB0vYcKybjckqsyD02IaHUuu0BAanY5SPcKNPHx+CxhjP5MgOsZVssDzDc3ixnPxtYzGfojCXdOLgI"
+		.. "P6PncE9gSrrF03bAYOV7gTQAI0pY66GxMYtjmcFYGullI2t5md12nxh65VI4BHyVu9nD3gw/ow/czXPsssT7sZ6hiWN5N9MZRYrdrOcVXidVwr"
+		.. "QyCIcGm4ZVBQDdJQBwCPAZx2VczPys3nbxO27nMRQNNcDgsMEOMHvIb2QQFeYZTudKLuTIrKjPy9zFHXTiFN14exYAv1JL0BU6S5J0UwEd4AoZ"
+		.. "XattVn5TGoyudL7GI5qTo0JN3iXUyTBzEPonuwUKYv2motXk0hz7P1MDtOovkl6z27oKLcGTJUm35gXAFZqmJyVJg/JztkWBUvIldeqinEXTlF"
+		.. "RgI/Rw1HN2v77dHt2u5gJrfJjMsVXSysoTJByh4xRIuisPAK7QcdokabDIjlB2qJdlQGCEZupcy0H5El+GaamkgSI9hyA8rREx8zcTgDHaIWlF"
+		.. "cbhLATBDA5J+lTODjtAsbY8ILNZ8+UrplIz9xFhtlfSVggbWXTa2X7wNSHo8b3KOETpMeyQtLQ5AqWWwj35geJZX0CBG8SCHkSqpRsMwq8sdjL"
+		.. "SqzUHMYDI+MwusKRfzcVKxDMBCrYFBPsi38HMWRRMpwYGM1Puy4gIC9tNn7YAgy011PbPpT0B+Os/gCK4hiOyCiQiX9TmDMwQ087UEU5OGIMU1"
+		.. "nBXrOf6dZwGoODAC/fRZDsiGphdowieVwO8Xxhg+TRsp6zuegQE25uWWCzgCPwEAIrAWyKfyznKYcF2CA7ySIrAfaMUjFVu7fQw30sXVHG4/ib"
+		.. "unTZa4uNZSHG49SwLL/OvzpskuthPj5/lOGd5oA7hs58d5HffNOMD+ygEI48N9QDPD6Mr6bpBv8kM+xNks5Agai87YXjawkjvowFgf72ygm405"
+		.. "AxdwB+9lCi1FEubT927hZR7lATowecydsIfeSjNE0nPZBbTQmgVAKNk93M/9uEzlKN7FFMYxkmY8AgL66OFt3mIbm9gS5fULg2jjSGAL23IA8I"
+		.. "EnmcsExjOJMYxjFG0Mo4kGXAyD9NNFBzvYwgY22fxzJyc8YmxEqwYAdALNtOYxX/0oYX5jHmku5N938DmSccBagrz2vMMAm9mcOF7kF4gO1QQA"
+		.. "YgDkY0I/IywWT30fkrvwSEvcxp+PA6wsIJ2B7c1knBwjq1/Zg1iFQ2M1BMBEa3ih7UR57UQAni8Yc6w+tmiisH5vdcsg7AVgFLXL4DPMB7pYVS"
+		.. "p/p8o2rDYAvA1AW/HFpIwwp5jGLODP7CgYcD2kANgbAVCrtKUTGQYsRyUXuloA0FcNAKq5CAg4HYCldU+7GAJA1XBAZw0BMPg0cCrQyYo6a4Ca"
+		.. "cMCQU2xUTebLAeYxE3iRHTh15oDW2ohAN4NAe80yfD6EAzyeCPzqWriJ31etCHTRXzMOCIBzgBSP1VkAZDnAt37tqjigDxhZgwE7BMxgAfAaq+"
+		.. "ucfiurAwaiY9YVc0AfXcBIGqq2BBzgwzQCv8nrwKgHB+ynv1oRGKALaKtBvqiP4aOAz/11XwEyAahCBBy7IR6W4xWigmyvY1mAeIVVdRaA0PM4"
+		.. "HNhfrQgYawo1VW0MG+BSXAz31t0GDP1BLZFTtyodALuBxioBMKRo4lygm/vqLgChGdQM7LMumKo4YBdgqrQEDDCOScBLbMKtMwAGGEYT0FVq2p"
+		.. "JwwC4AxlbFAQI66UHMYSp+Ap9/qXC8W2I0IQd01xaAarSySzcPYRjPr5nGYFV2oGz+gSkKQGNkyFcBgCIAxlW9MBm+wlbgeFZwCUGF/GSARq7g"
+		.. "vIzSS7n3tEWb+bpzgJuolwDDds5mEzCJezitwrXABb7IT3iQpUwswgXtMXdOlRzQSQoYU8CiChPZTSIIHF5lIQ8CQanliVJ5Kz6n8kBWEm+cA0"
+		.. "bVEoAeKwJBXsf5acwrIY9xCLZxPmdxCivyBjNKtxSGb3Mhb+JzIpcVzHcOAdhTbRGVMNNiq6RX8wSZXaFPSerVMckqdkQJkelESrfCA/JokXz5"
+		.. "eirvcz2hGyVJ55TKZ0wivfvYC4y0wZFM5h/PTQS0MDzxIimEi4fBR1Fwpfw15fe8gcORNBUQwLExj2ZVIpA2hdpyUqVc4OO043AXz5V5rjxFwD"
+		.. "/wR65FBAmS3nIDMgG9UKDkliwAKd4u6cdIVEHifkkpHZ3Fbq7QQwo0qAWJU+HTVYhadJvN8rhP08o+VOHI0WR1KdBLeRNkHKFnJHVrSinRdBKt"
+		.. "ux2Am2MLChiNoYcNecKThfeEKRawjCvtLz7KC/w9jfgIL5E4GDwCPssIDM/mXUwDwtS+Hrqr5wBP6AZJ0gVZqVLhkYRAvs4VaiyZ+RX+tkXX23"
+		.. "okffp2lGD3ii5Tcyzt2ZTIPL5EvlIa0Kw8vBfmmL0pab0aSmWkJQNgiSTp01kAeEIXS0ppm06IjjRkDt7YTF/Xfv+3es1mC6/SCUJT7bmesBrV"
+		.. "FzQ9pxaVia6hFO3Py1e/pOvzip4ndIUk6YFa1BFyhT4sSboxJ1nOkaenJfnq01c1OePzbCgmaIlejDL9blGrsEeqFkUFeqROPawlml1k1hbpdz"
+		.. "Y37Wd5NYeRowatViDp1FoBsFCS9JMcAIyMxmmFHXyHfqqP6l1ZinKc3qerdb86IiJ/r5OjntP5oov1aJQDKvXrFd2ua3WmjtFEjdQwjdQkLdBV"
+		.. "+l10zzfzHJVL9/pJSYGeTWKbJDM6jlK/pN/kMVwcoVbdrP5oYF16VQ/rXv1Kv9VSrYkRLknL9JEcnZ/+/3z9h9bmpFnu0Vvaqm1RgazwBNJ5Bc"
+		.. "g3ctSs9QokfbA2tcSM0FjtlLS84PfoWP0wUmj52xu6VadGg8xf9wc16XR9Q8szyM1sL9szaG5Bfr3OnlpMZJuWLqhoEI38mel0MIfdedyZ6VN+"
+		.. "Y/krFjGfaYzGwydgP53sYh0vs5yV9GUUYix0QjhsEziaOcxgKuMZhodPD1t4jaWsQAVT5R3EJFYzAng/f0xknCUspPYzSdI/Fzw5Es/9bteRmq"
+		.. "eZOlwTYhUGidaCUvUKSx2VKWwyeUL32DTqhKZZUgDmakCBtmtMxmGWJINPL4Plnf8xOZUonZL9uELnSfK1RxOLl1Art5yeK3SvJOk/E5weCs92"
+		.. "OnYNr03hxGTm8Whtli/pU8lN8+TFFGeqT756ix9EPYiXF03Sk2XsTMoqqPit8rs/oOT/naSU9mp6UvYvBwAjR6O0qVwGO2DF89Dx6tOgpI+XN7"
+		.. "ryHnK+pJS6ix9HLlu+TaTgKi2gaNSudQryWqs1rCrrRcvhH9VQZWWIfIcrqajH0DoNj/OvVHO54yq3iG2bNigoeIyqMjDGaoZO1EU6pSIIPKHv"
+		.. "SEppdyWcWdoSzD7OciLPAg1czQ9oKFGgpJBleQKzmcxkJjCR8YxilHVqLOKZMl1rDQzyj9zEAB5/zRMVFHysAO8lkvoVaHEFXOAKnZPHwg/Ur0"
+		.. "CfKLPHBqHLJfVLuqoynqxswfkvSQPq0UllP9QTulrSfnsIMiVfgYLYkWq3LPIvVKD+vL6KugEQKp0HrdQdW+aDHaG5SlmC4xwgdeqwMrRAg9B5"
+		.. "GtSApNsqP2xf2bKTPtjoa7uOq4AL1tmix/GzhdLrZSiwkPwBDdhjnRWvSVQcmRmlFyUF2qH3Rs6tpFrgjpwDlylJDyfW4Z7QJXb2/8fuOjiQAI"
+		.. "QDHaMXJPnaqzPK4ALPuqxSOQdsb07Ui4nM3gFJv5BbjuFbOwDSEPxBUkr99mywSfi78EBukAXAlQkACDfjX7Ka/0451ZFfDQAhKcP1qB3+9QkL"
+		.. "q4Sm76osLeBL+kDJ34fffseS//1YqPWgABBC4Omnlh1/rtZETOwJ/SBDCwSSBnR4CR3gCY3Ur+3T/rWAW/SAApAewr9YmV6peQlEwRO6KEML+J"
+		.. "I2qrnoIugJzdYrknwFuqrKOnU1AyBtF1yibusUv7ykKDhCU9Ub0wIpqagXP5T8c7TLvj5jcc12IlAzd8TxetXO5c80uoRhYoSej/HAYNGNbAjm"
+		.. "Dbb31ZpXO/JrBUBaPu+0g1yvxUX5wLP+pcEYANflJcvYNxz81t71oNprSX7tAEgTe0VU+fE2jcsqiJS7JfJjInBuHsDCv8/RVnvfDWUU5TvgAK"
+		.. "S1wWxbVkXaZOu8eAUKXHRZLRBI8jU3SweEc9+q79jetunc2uj9+gEwVBDvs1HVsId1XF4QjNCzdu4DSR1qy1gDwll+v/5k+eQRTa0t69cLgPQc"
+		.. "zdJDUaT3Fk3MieikC7UNWgJfyuGkVt1klWSfPld71q8fAEN88LGo8uR2XaeRGZzgCp1hiR+UdF9EoGsLMa6yvPG8LbxWp1gEdXvVjSPUrq9pX1"
+		.. "QX9CqbBONZA7Zdu22VqLRDI+SRyfpRVCbn39RUH9avNwBDczlbP48MntW6Uq0WBE9hydaUUpIulaNGIaMlesve/Qe9L+kr0w5NAIZqiy7UbyKz"
+		.. "d52u1VgL0JejOlTvt4y/PHpZ2ufkVV1U8aADEA+cn6knIhDe1L9rptC7rRbo1DDN033R93friPrP/YECIF4l+gN6KBKHHt2j8yy7b9EPtT+qEn"
+		.. "12DQpqHmIAxBfBhborKp2qWG6RJG3W1Wo4sK/yOtBBzJCwWfq6Nkb7gHBHsFs3RrrhAI6Jg/ZWwDZ9Qk9ZU2evvlVBxnBNrvJCY9TwbRFhyfO5"
+		.. "XAjczibArcWrtA+1l68XryAfxF6XcRCIP7gADPECJd4UUtf2f6M73h6abEuSAAAAAElFTkSuQmCC")
+	incluido("wifi", 4,                                   -- "Wi-Fi", para la barra superior (la v3 era la descargada)
+		"iVBORw0KGgoAAAANSUhEUgAAAHAAAABwCAQAAABs6TzAAAAKOUlEQVR42u2cbYwdVRnHfzN3brfdrS3LtiXQAksR6AsFEQukAZSSQGkIjRiqBJ"
+		.. "CAElE0ohLDB/GLRiwIGsIHkQpFW6mxvCQVUPGtAYQWKLWW2PJeClhqW3bT0pd778zfD2dm7tyX3Tsz987drdwzSbN7d+7M+Z/nnPP8n//znFri"
+		.. "/7vZdAB2AHYAdgB2AHYAdgB2AB6qzcnw2RZW+O9QTQgBmTFGS60HZSC5iTptYwPCazXUVgG0sLARbuSzMUxiElOYTB8TmMhY8jhAkRL7GGSQXe"
+		.. "xgBzvZiRd5Ug6hyCcjDNDChhCYzTHMZBYzOYmpTKEnxhMGeJ+tvMpGXmYLOyNAveZhNgMwCi3PbM7gHD7JdMZW3DVcJy3/GeX2AZtZxxrW8W64"
+		.. "SzQFMy1AG8uH1sfZXMSnmVEFqbwaGzWFW00uvH8PL/Ikf2B9OJQpV2dygOWXTeR8FjOfyf5fSj5wq4kZZbYZi5z/+3pWs4pNAOTSrMxkAC1ylA"
+		.. "CYy1VcytTQYnaLPaoBapyYyxp+xaMMpgEZH6CFjQuM47Ncx2f8VxubZdXMbmpgbmMFv+S1xCAV57KUE0K9+pY2y7SiPLWneSqpJEnaq6U6RQjl"
+		.. "ZMXqeSyABtwE3aStkhS+rr3NU1GSVNAyzY70q0mAtnJCjq7XGz44VyPXPH9o9+suHRUP5PB/doTQAr3Q5kkZB+QO3Sin8WQdzna2UL+WjwLLDT"
+		.. "Vd1+ncRnYc3nbXa6ckd1SBqwTp6acaH/a3zlXPTRhvdxx3cTHghk43/VZfDocEoVsJwqn0zcPC4mW+ylPYUNd51JmaCH1B/5VUSrXqPLkqqahi"
+		.. "TMube0tyU72tKKmk7w01VastmMOli5/w9RS2q6ZZpu1lkD0Mso/9FPCAHHm66eYwPsZEuivudlFiumfs+DjX8j6Oz7SGYDIOJfpZwTzcRAylkq"
+		.. "wdZCuvsoUtvM077GaA/XWJsk03vfRxDMcygxmcwLTwnUk5UgmHN7mCZ6shRgE6lDiHlRxFKbaU4YVUCnazgX+wjk1sqx7HmsgiiB+irYd+TmMe"
+		.. "ZzGLLv/pig2zhMMBrmM5uYrIIyRjjtCVOiDF5CleZIVu1J1aqMkVK9mRo5xs2bKG8FSWLNmylZMjx1/75pquq7VS28M1Gm8tm7turvSNUa75nc"
+		.. "htjR4VDMIm/UBzw87ZPqiYPLEGsBmW4PdeXarfaHfNcDYiAXeJch/K8H4Yc9cMwA1omc4P9y0nPv2NcZmBMj8fqa/pudCWXizvuExWADGYnEti"
+		.. "UbEA3Cu6WdNCaHYLoVXHMAHM8/RbFXyQjVpB0soAovF7t/r+JA4H3KBr1e17nVxG0CphOv5bTtFSHYgFsiBpuVmLKKdbYljPPHKLrlHet1v20C"
+		.. "pDNmPLOfq1vBiTtSDpHiEbdenZBvYzDGOHblJPsmCzxZftg5ynJ2PYsSDpVtkITdKWYW430O/119xIgasGebXeaRAGFCX9UXmzBj+u/9R1EMZ2"
+		.. "G3X+iEzL4QO5I3TPMHYsSlqrblkBRZ2rPfKqIJqvLlH3KLBcfRllkd6qu3+UJG3WFLMGg+hvgUoVS7co6Q1dGF/9aPNlvPcU/c6PXyoZzbs63v"
+		.. "Q7GuBeGY6G+cIjmtTCiWlVXa2z440qRaaqK2lApwV/Ld+cF/q2FEZxtzRpOytkmbkKnlm5YThNciBjx/l6159zrlwd1HnlGL9aplgiSdqjy6J8"
+		.. "LgWjrB2YvHrUqz71qVfdNRKDNcxANLocoX49L6mgkqTPRSWMaLhkpIrlXMBCXqgNHWNp31b4LZupHM+JHEc/U+hjAmPJ+8JCgQMMsIvtvMlrvM"
+		.. "LrTSbNHEqMZwWXAF/hF9G+Vwa8FtDFZLYlhlfONuWZwzzmcSrHMS7mtz/gVZ7nKZ5jawgzWYY4h4vFg7zC9yv7Xj83YScYw3K2qYdzuZj5NYm0"
+		.. "evKSQjnKioS0+3iRJ/g9/0qRTbL8Aanqey1ACyv2Y4OEDMzlChbRnzKRVqnmuDzDgzzMjoQgrXDoEidfhtukx2ix/hJu0cWmNFRPpZAV79DPNK"
+		.. "N5epieLllCXbpWG0Ni4LY8m7Rf9/uJFqedAINk2mU+uGyyTYE8v093a6rvftoC0LzmdP25DTmLIMjerm/ISmfHNE51rG7VwbYlZAJLrtEn0pCP"
+		.. "5FPzTK2PqY20GuQ+3ZicPiadmt/UgRHKFJoBXaW+ZFM1bhGChRjLz7k6Vc6ituDOqqN2N36Oi8MWPs8/4zOteAAt4GhWcDalSLFOPOdtN6g2dB"
+		.. "ORghIOg1zOE3HZVjyANh6PsZCDfs6gcb4immMaZCfbGWAX+ykAXYzjcA7nSCYxPpJXipducclR5AaWxmNccQGKWfyJo/CGLfgRXlh9toeNvMCL"
+		.. "bOZtdlOsc3cXffQzm7l8itmM8btvNSwpKjCG+/gSuYraxqbqZMwWU0+3qd3OpW16QJdpah2V2vGvWsn4BH1Zj2qgwvsNrZatiu8wknnABUPkYQ"
+		.. "NwB/WwLtWESBBr4nWrQcwffDJNN+jZil2zHry/qiu+6JHUyV9VR1U2XdmpOzQrokNbidMtdpiHeCiiDFW/ab0mhk6r5Uwm7yfZilXK6YB+5Bfm"
+		.. "2E0qLIHEdaYeqcknlSS9riOTufo0VG2JL4wHQO/T9DDP1BqtzDznQq2LzBBX0vs6KTsmE80E3y/poFxJGzQ/E9U7KCH7rj70Wa+nPTojOeFOFy"
+		.. "zZWi1Juk3jIiOejXo9R8/429iFaeKJdKOLxukhLcpc9TbzxdEdOqDL04VL6Wq2A4En1/pzDkMIYDP5dyIprOmidMMdPdrRjAxmp3ubpUPljJU3"
+		.. "Oo728FE6nFUbclkVsm97XqvsJ5dd96iW7ecpvEMXoI0dibvzHEY3eaDAhwyEoU7yPMSoAFiW3GdyFnOZxdH00uOfPtvLB7zJJtaylrfSn2oZKY"
+		.. "C2r8GczGIu4eRhFZz9rGUVj/BeZl41k8w5ukCrw5ijFNbzli/X/9S0XbpbJ2bDi7IgWKfr8Ui+wouZbtmr29Xb+t601nqWpuh2FfyyPS+xev26"
+		.. "FrUs6GqKiw699k7lJaBIPsVacXGA+fwtppzU9mPmHhYbuACXXIrNwpCAO3k6TKqOyk0m0G2Si/tFSQ/4E31UbzK1uk1ceKubVHTatouWK4iTwH"
+		.. "tG3WmTnO0GaOLwZaE0FSdvtEl9ScTAkQUY6DaPxbJiSdLbOjYr8SO7mk5LPXquYaLUlbRLc7LTdrIsW0VHDFtLbLTrfTq7mSqKkQNobHKCtg95"
+		.. "2MQc9rgkS3jZAjQQzxgiJ2VySNdkCy9rgKbzF8mtQ7qLkm7y/eYhDNBA/GINtylI+nHW1msPwHrcpiDp3vbU8bengNwRui2EWJT0cLsq+dtVIR"
+		.. "9wm6KKkv6ursyOdI0IQPyjkI9Jkl7SYdnQsqwD3sbhcA9PcwSn814rQ9rRI93beExjPJvbB6/duQnLr9Ju40vbnXyx25Z0+6hklzr/eWMHYAdg"
+		.. "B2AHYAdgB2AH4KHb/gfc2IF6R1F2OwAAAABJRU5ErkJggg==")
+	incluido("flecha", 1,                                 -- "Data Transfer": una flecha; la otra es la misma girada
+		"iVBORw0KGgoAAAANSUhEUgAAAKAAAAA+CAQAAAAGqtiVAAAFAElEQVR42u2bXYhVVRTHf3vvM41FX/gwRoOlTxGjZeLMkJGWPZcG0UBCJAgSE4"
+		.. "ozaUIEBYVhGg2JfYFkEIgPfYjZBDY55IxfNRRSZlj2RTEPETSaH/fuvXrYZ/TO5c6dc+69Eu1z1n0YBu6dYf/vf/3Xf629jhLyqCd0DkEO4GSh"
+		.. "gB52sxwAc5nOKqG+jCDLxMeA3CMIEolq9P/RQfNvJsJ5hHv5jJ3MoYgQofIUThIOOIhwBWARujjCy7RSRDAN/J4kXAYKzXzHLBwasBhglC1s4w"
+		.. "wKjc0ZWF3cDec5GHMRDEKRGWziKI8g2MaUldCr8GD80/8eIVhu5V0GWYLF1a+IIQPogCGKE86oMDgci/iUncytv6woCZmBQhPHuCVWwdKwaBRn"
+		.. "eY3N/AGYWhUxZAYKhgLDF1WwNAwKy5X08AWracaia8Mi7FZOAftLVLAcRKHIjfRxiKU4HCZ9MocNoAOGuTCp7xsvK/P4gN3MxyJpQQwdQMVPHK"
+		.. "+YxOVl5X6GeZXWGMQcwItpWmSoKoAeBY2lmSf4kl6mpVHELIyzBidVwXJFtMxgM0d4MLkihg6gBQ5xFoMkKDkexLm8x4fcniyZQwdQUPzGsSmT"
+		.. "uFwRH+AwG7kei6qOUfgpbHAcACRFXfCKuIERViDVkzkbI/39qU/qk3k229lHJxYhyiqADjjKGBpJacINDst9DLGVFoqVK/OlXth/IMx+xHGAhf"
+		.. "FEMH0ZMsAvPMM7FXvmeLavhKBf60WkILWFiz/5kbQJokSX/mXPQI1jGg+xjJmJPNP/jYH/8CvLkTpO5hAMp3mel3BEFMtTeDof00EeUyfzIN18"
+		.. "g8F5TfUATqefdgpBlxTTEFdpiRjjSd5EeWvki/Na2inQlJNsSjGIsFzDG8yn25dcz8AfmJWveaTk4VZWI+MA5htGaUuK5RytjI2z7kKOSUoGNr"
+		.. "GdsUudyD6kMdfMmWCf0MTb9HrsPIB9qHj0E+6xXYOsjEbzLCsm2hhYyVuABNrMNdLEjPI476ORUgANluWsZ25wXch4/MxfzKuzF9HAAKs4WakT"
+		.. "8U1yOy3BtXKCQviErayiONlQKlEXUuA5NuImDhQuTWNM0BoY8T2zK2woJB2Iab6im2EUaqLMRSUYq0CttMHSxk01rpN61vbxNGeIsOVVIioTyT"
+		.. "AbMMudmBrmgQ6IOMka9sZXpGRxpC/A4hr6LT+Dfp0O9sa7NBW1IfwBgKWZzpRkcSgiTrKWPdXrQ/gM1EAbN6eyMH75bRsd7Jmce9lhICxEJ7Yw"
+		.. "DoXhOD30J/EmOjMKmOy9fp+1j076p+JeNhiosFxFRyKqWAwRX9PDQHJfHD6AksgD+v2Dc2ziRc7GN8LkAPr7xrsAW/WkFoNhP72MpO3JdAb2Eh"
+		.. "ZX7e/9EyN/s5YljBAl0b3sMFDhuJr2KgAWiTDsZj0nUOhKvUbWl8zn0DqJAjocEb/zGEs5QVTbNDRsADVwd8VZu8SN2g7a2YGuhXtZSGEHLKqQ"
+		.. "wN6wfMtT7IHS8WgOYLkCXsuCsjzzhqXAFl7gNAZXD3xhA6ix3MYNE7pgb1g+Zx2HGzNEDv1pzUUlCuiwGP5kDYs5nN6wZI+BLi4hqmSyvIsNnK"
+		.. "rNsGSNgQrHdcyPuxGI+JEuujhVq2HJGoAauIMWiggaRx8L2FWPYclaCgswGi/tHWIdBy7PzWPoD1w/zKMM8goFIuzl2EJT+WZbroH/afwLzOz5"
+		.. "x0xqwZQAAAAASUVORK5CYII=")
+	if hasFS then pcall(delfile, "NX_icon_wifi_v3.png") end
 	if hasFS then
 		pcall(function()
 			local cleanFlag = "NXJson_cleaned_v" .. ICON_VER .. ".flag"
@@ -11893,8 +12037,8 @@ local analyzing = false
 do
 	local FETCH_KEYS = {"Friends","Followers","Following","Groups","Badges","Favorites","CreatedGames","ProfileApi","NameHistory","Presence"}
 
-	local overlay, stage, statusLbl, subStatusLbl
-	local bars = {}
+	local overlay, stage, statusLbl
+	local flechas = {}
 	local alive, finishing, startedAt, gen = false, false, 0, 0
 	local fetchDone = {}
 	local profileDone, validationState = false, nil
@@ -11912,12 +12056,10 @@ do
 	local function destroyNow()
 		alive = false
 		gen = gen + 1
-		for _, b in ipairs(bars) do
-			if b.tween then pcall(function() b.tween:Cancel() end) end
-		end
-		bars = {}
+		for _, f in ipairs(flechas) do f.parar() end
+		flechas = {}
 		if overlay then overlay:Destroy() end
-		overlay, stage, statusLbl, subStatusLbl = nil, nil, nil, nil
+		overlay, stage, statusLbl = nil, nil, nil
 		fetchDone, profileDone, validationState = {}, false, nil
 	end
 
@@ -11936,10 +12078,8 @@ do
 		local n = countFetched()
 		if NXWin.avance then pcall(NXWin.avance, 0.2 + 0.7 * n / #FETCH_KEYS) end
 		setStatus("Consultando APIs... " .. n .. "/" .. #FETCH_KEYS)
-		if subStatusLbl then subStatusLbl.Text = n .. "/" .. #FETCH_KEYS end
 		if n >= #FETCH_KEYS then
 			setStatus("Validando datos...")
-			if subStatusLbl then subStatusLbl.Text = "" end
 		end
 	end
 
@@ -11974,14 +12114,9 @@ do
 				elseif validationState == "partial" then finalColor = C.warn
 				elseif validationState == "error" or validationState == "incomplete" then finalColor = C.bad end
 
-				for _, b in ipairs(bars) do
-					if b.tween then pcall(function() b.tween:Cancel() end) end
-					if b.frame and b.frame.Parent then
-						motionTween(b.frame, TweenInfo.new(0.3), {
-							BackgroundColor3 = finalColor,
-							Size = UDim2.fromOffset(4, 14),
-						})
-					end
+				for _, f in ipairs(flechas) do
+					f.parar()
+					motionTween(f.img, TweenInfo.new(0.3), { ImageColor3 = finalColor, Position = f.sitio })
 				end
 
 				local statusTxt
@@ -12079,55 +12214,62 @@ do
 		statusLbl.Text = "Obteniendo perfil..."
 		statusLbl.TextXAlignment = Enum.TextXAlignment.Center
 
-		local BAR_COUNT = 5
-		local BAR_W    = 4
-		local BAR_GAP  = 3
-		local BAR_HMIN = 8
-		local BAR_HMAX = 28
+		-- Dos flechas, ida y vuelta: la luz recorre cada una en su sentido, como los
+		-- datos de las APIs, y se deslizan apenas unos píxeles. La de abajo es la misma
+		-- imagen girada, así que su luz va sola hacia el otro lado.
+		local ANCHO, ALTO = 48, 19
+		local grupo = Instance.new("Frame", stage)
+		grupo.Name = "Transferencia"
+		grupo.AnchorPoint = Vector2.new(0.5, 0.5)
+		grupo.Position = UDim2.new(0.5, 0, 0.5, 9)
+		grupo.Size = UDim2.fromOffset(ANCHO, 42)
+		grupo.BackgroundTransparency = 1
 
-		local barHolder = Instance.new("Frame", stage)
-		barHolder.AnchorPoint = Vector2.new(0.5, 0.5)
-		barHolder.Position = UDim2.new(0.5, 0, 0.5, 8)
-		barHolder.Size = UDim2.fromOffset(BAR_COUNT * BAR_W + (BAR_COUNT - 1) * BAR_GAP, BAR_HMAX)
-		barHolder.BackgroundTransparency = 1
-		barHolder.ZIndex = 3
-
-		bars = {}
-		for i = 1, BAR_COUNT do
-			local bar = Instance.new("Frame", barHolder)
-			bar.AnchorPoint = Vector2.new(0, 1)
-			bar.Position = UDim2.new(0, (i - 1) * (BAR_W + BAR_GAP), 1, 0)
-			bar.Size = UDim2.fromOffset(BAR_W, BAR_HMIN)
-			bar.BackgroundColor3 = C.accent
-			bar.BackgroundTransparency = 0.15
-			bar.BorderSizePixel = 0
-			Instance.new("UICorner", bar).CornerRadius = UDim.new(0, 2)
-
-			bars[i] = { frame = bar, tween = nil }
-			task.delay(i * 0.08, function()
-				if miGen ~= gen or not alive then return end
-				if not bar.Parent then return end
-				local h = BAR_HMIN + math.random() * (BAR_HMAX - BAR_HMIN)
-				local tw = TweenService:Create(bar,
-					TweenInfo.new(0.35 + math.random() * 0.25, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut, -1, true),
-					{ Size = UDim2.fromOffset(BAR_W, h) }
-				)
-				tw:Play()
-				registerInfiniteTween(tw)
-				bars[i].tween = tw
-			end)
+		flechas = {}
+		for i = 1, 2 do
+			local sentido = i == 1 and 1 or -1
+			local img = Instance.new("ImageLabel", grupo)
+			img.AnchorPoint = Vector2.new(0.5, 0.5)
+			local sitio = UDim2.new(0.5, 0, 0.5, -11 * sentido)
+			img.Position = sitio
+			img.Size = UDim2.fromOffset(ANCHO, ALTO)
+			img.Rotation = i == 1 and 0 or 180
+			img.BackgroundTransparency = 1
+			img.Image = (_G.NXIcons and _G.NXIcons.flecha) or ""
+			img.ImageColor3 = C.accent
+			local luz, tweens = nil, {}
+			if ANIM.enabled then
+				luz = Instance.new("UIGradient", img)
+				luz.Transparency = NumberSequence.new({
+					NumberSequenceKeypoint.new(0, 0.5),
+					NumberSequenceKeypoint.new(0.25, 0.5),
+					NumberSequenceKeypoint.new(0.55, 0),
+					NumberSequenceKeypoint.new(0.65, 0),
+					NumberSequenceKeypoint.new(0.85, 0.5),
+					NumberSequenceKeypoint.new(1, 0.5),
+				})
+				luz.Offset = Vector2.new(-0.9, 0)
+				img.Position = sitio - UDim2.fromOffset(3 * sentido, 0)
+				tweens[1] = TweenService:Create(luz,
+					TweenInfo.new(1.1, Enum.EasingStyle.Linear, Enum.EasingDirection.Out, -1, false, 0),
+					{ Offset = Vector2.new(0.8, 0) })
+				tweens[2] = TweenService:Create(img,
+					TweenInfo.new(1.1, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut, -1, true),
+					{ Position = sitio + UDim2.fromOffset(3 * sentido, 0) })
+				for _, tw in ipairs(tweens) do
+					tw:Play()
+					registerInfiniteTween(tw)
+				end
+			end
+			flechas[i] = { img = img, sitio = sitio, parar = function()
+				for _, tw in ipairs(tweens) do
+					pcall(function() tw:Cancel() end)
+					local n = table.find(ANIM.infinites, tw)
+					if n then table.remove(ANIM.infinites, n) end   -- que no se acumulen de un análisis a otro
+				end
+				if luz then luz:Destroy(); luz = nil end
+			end }
 		end
-
-		subStatusLbl = Instance.new("TextLabel", stage)
-		subStatusLbl.AnchorPoint = Vector2.new(0.5, 0)
-		subStatusLbl.Position = UDim2.new(0.5, 0, 0.5, 24)
-		subStatusLbl.Size = UDim2.fromOffset(100, 16)
-		subStatusLbl.BackgroundTransparency = 1
-		subStatusLbl.Font = Enum.Font.Gotham
-		subStatusLbl.TextSize = 11
-		subStatusLbl.TextColor3 = C.subtext
-		subStatusLbl.Text = ""
-		subStatusLbl.TextXAlignment = Enum.TextXAlignment.Center
 	end
 
 	_G.NXScan = M
@@ -14303,6 +14445,13 @@ do
 			"Ayu es la paleta por defecto; si ya tenías una guardada, se conserva.",
 			"Títulos de categoría con un solo color, según la paleta.",
 			"Las tags usan los mismos nombres que los roles de Discord.",
+			"Nuevo diseño de las tags sobre la cabeza, con una máscara y corona para el owner.",
+			"Todas las tags van más abajo, debajo del icono de voz, para que no las tape.",
+			"Cambio más suave de la tag entre tarjeta y círculo; al volver a tarjeta, los textos se descifran.",
+			"Nuevo icono de Wi-Fi en la barra superior.",
+			"Nueva animación de carga: flechas de datos mientras se consultan las APIs.",
+			"Quien lleva tag ya no enseña además su nombre de Roblox sobre la cabeza.",
+			"Corregido el TP al pulsar la tag de otro jugador.",
 			"Ajustes agrupados por secciones, con los interruptores a la derecha.",
 			"Estadísticas con las cifras principales arriba y filas con iconos.",
 			"Perfil: etiqueta junto al nombre, anillo de estado y tiempo en el servidor.",
@@ -14619,7 +14768,7 @@ do
         SHOW_OWN_TAG      = true,  -- show a tag above your own character too.
         ALWAYS_ON_TOP     = true,  -- render through walls (premium-tool style). false = occluded by geometry.
         MAX_DISTANCE      = 0,     -- 0 = visible a CUALQUIER distancia (gran alcance).
-        STUDS_OFFSET_Y    = 2.6,   -- height above the head.
+        STUDS_OFFSET_Y    = 1.9,   -- altura sobre la cabeza, igual para todos (deja sitio al icono de voz)
 
         -- LOD (nivel de detalle): cerca = pill completa; lejos = círculo compacto.
         CIRCLE_DISTANCE   = 45,    -- a partir de esta distancia (studs) el tag se vuelve un círculo.
@@ -14640,11 +14789,11 @@ do
         PILL_GRADIENT_TOP     = Color3.fromRGB(28, 28, 38),
         PILL_GRADIENT_BOTTOM  = Color3.fromRGB(4, 4, 6),
         USERNAME_COLOR        = Color3.fromRGB(178, 181, 190),
-        PILL_RADIUS           = 9,
-        STROKE_T              = 0.3,   -- borde de la pill
-        WELL_T                = 0.84,  -- fondo del icono
-        ROLE_STROKE_T         = 0.65,  -- contornos de texto: finos, para que se lea limpio
-        NAME_STROKE_T         = 0.8,
+        PILL_RADIUS           = 12,
+        STROKE_T              = 0.05,  -- borde de la pill
+        WELL_T                = 0,     -- fondo del icono (el tono lo da su degradado)
+        ROLE_STROKE_T         = 1,     -- texto limpio, sin contorno
+        NAME_STROKE_T         = 1,
 
         ROLE_FONT       = Enum.Font.GothamBlack,
         ICON_FONT       = Enum.Font.GothamBold,
@@ -15100,38 +15249,37 @@ Animations.luxe = {
             or character:FindFirstChild("Torso")
     end
 
+    -- Único camino para el TP: lo usan el clic en el tag y el respaldo por pantalla.
+    -- La espera solo cuenta si hubo TP de verdad.
     local function teleportToPlayer(targetPlayer)
-        if not CONFIG.TP_ON_CLICK then return end
-        if not targetPlayer or targetPlayer == LocalPlayer then return end
-        local myRoot = rootOf(LocalPlayer.Character)
-        local tRoot  = rootOf(targetPlayer.Character)
-        if not myRoot or not tRoot then return end
-        -- "Justo encima": misma posición y orientación que el objetivo.
-        myRoot.CFrame = tRoot.CFrame
-    end
-
-    -- Rebote rápido del elemento visible como confirmación visual del click.
-    local function flashTag(ctx)
-        local s = ctx.isFar and ctx.circleScale or ctx.pillScale
-        if not s then return end
-        if not NXHeadTags._anim then s.Scale = 1; return end
-        local up = TweenService:Create(s,
-            TweenInfo.new(0.08, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
-            { Scale = 1.28 })
-        up:Play()
-        up.Completed:Once(function()
-            TweenService:Create(s,
-                TweenInfo.new(0.20, Enum.EasingStyle.Quint, Enum.EasingDirection.Out),
-                { Scale = 1 }):Play()
+        if not CONFIG.TP_ON_CLICK then return false end
+        if not targetPlayer or targetPlayer == LocalPlayer then return false end
+        if os.clock() - lastTeleport < (CONFIG.TP_COOLDOWN or 0.4) then return false end
+        local yo, otro = LocalPlayer.Character, targetPlayer.Character
+        local miRaiz = rootOf(yo)
+        local suRaiz = rootOf(otro) or (otro and otro:FindFirstChild("Head"))
+        if not miRaiz or not suRaiz then return false end
+        lastTeleport = os.clock()
+        task.spawn(function()
+            -- Sentado, el asiento tira del personaje: primero se levanta.
+            local hum = yo:FindFirstChildOfClass("Humanoid")
+            if hum and hum.Sit then
+                hum.Sit = false
+                task.wait(0.1)
+            end
+            if not (miRaiz.Parent and suRaiz.Parent) then return end
+            yo:PivotTo(suRaiz.CFrame)
+            miRaiz.AssemblyLinearVelocity = Vector3.new(0, 0, 0)
+            task.wait(0.3)
+            if miRaiz.Parent and suRaiz.Parent and (miRaiz.Position - suRaiz.Position).Magnitude > 40 then
+                _G.NXRegistro.anotar("TP a un jugador: el juego devolvio al personaje a su sitio")
+            end
         end)
+        return true
     end
+    NXHeadTags.Teleport = teleportToPlayer
 
     local function onTagClicked(ctx)
-        if not CONFIG.TP_ON_CLICK then return end
-        local now = os.clock()
-        if now - lastTeleport < (CONFIG.TP_COOLDOWN or 0.4) then return end
-        lastTeleport = now
-        flashTag(ctx)
         teleportToPlayer(ctx.player)
     end
 
@@ -15158,10 +15306,10 @@ Animations.luxe = {
         billboard.AutoLocalize = false
         billboard.Name          = "NXHeadTag_" .. player.UserId
         billboard.Size          = UDim2.fromOffset(360, 90)
-        billboard.StudsOffset   = Vector3.new(0, CONFIG.STUDS_OFFSET_Y + (tag.priority or 0) * 0.003 + (isOwn and 0.01 or 0), 0)
+        billboard.StudsOffset   = Vector3.new(0, CONFIG.STUDS_OFFSET_Y, 0)
         billboard.AlwaysOnTop   = CONFIG.ALWAYS_ON_TOP
         billboard.LightInfluence = 0
-        billboard.Active        = true               -- sin esto la pill no recibe clics
+        billboard.Active        = not isOwn          -- sin esto la pill no recibe clics
         billboard.MaxDistance   = (CONFIG.MAX_DISTANCE > 0) and CONFIG.MAX_DISTANCE or 1e4
         billboard.ClipsDescendants = false
 
@@ -15189,12 +15337,61 @@ Animations.luxe = {
         ----------------------------------------------------------------------
         -- The role "pill"
         ----------------------------------------------------------------------
+        -- Tarjeta negra: icono en su recuadro, separador, rol y usuario.
+        -- Todo se coloca con medidas fijas a partir del ancho real de los textos.
+        local rolTexto = _G.NXTagKit.titulo(tag.tag)      -- Owner -> NX OWNER; Users -> NX USERS
+        local esOwner  = rolTexto == "NX OWNER"           -- la corona es solo suya
+        local usuario  = CONFIG.SHOW_USERNAME and "@" .. player.Name or nil
+        local ROL_F, USU_F = Enum.Font.GothamBold, Enum.Font.Gotham
+        local function medir(txt, tam, fuente, ancho)
+            local ok, v = pcall(function()
+                return game:GetService("TextService"):GetTextSize(txt, tam, fuente, Vector2.new(ancho or 2000, 200))
+            end)
+            if ok then return math.ceil(v.X) + 1, math.ceil(v.Y) end
+            return math.min(math.ceil(#txt * tam * 0.68), ancho or 2000), tam
+        end
+        local TX, rolTam = 64, 18                         -- TX = donde empiezan los textos
+        local rolW, rolH = medir(rolTexto, rolTam, ROL_F), 20
+        local largo = rolW > 200
+        if largo then                                     -- un rol largo va en dos líneas
+            rolTam = 13
+            rolW, rolH = medir(rolTexto, rolTam, ROL_F, 206)
+            rolW = math.min(rolW + 2, 208)
+        end
+        local usuW = usuario and medir(usuario, 15, USU_F) or 0
+        local W = math.max(150, TX + math.max(rolW + (esOwner and 31 or 0), usuW) + 18)
+        local bloque = rolH + (usuario and 18 or 0)       -- alto de los textos juntos
+        local H = math.max(54, bloque + 18)
+        local y0 = math.floor((H - bloque) / 2)
+
+        -- Piezas que se apagan y encienden con el cambio tag <-> círculo.
+        local extras = {}
+        local function pieza(inst, prop) extras[#extras + 1] = { inst, prop, inst[prop] }; return inst end
+        local BLANCO = Color3.fromRGB(255, 255, 255)
+        local function gris(v) return Color3.fromRGB(v, v + 1, v + 2) end
+        local function degradado(padre, giro, tonos, transp)
+            local g = Instance.new("UIGradient")
+            g.Rotation = giro
+            if tonos then
+                local k = {}
+                for n, t in ipairs(tonos) do k[n] = ColorSequenceKeypoint.new(t[1], gris(t[2])) end
+                g.Color = ColorSequence.new(k)
+            end
+            if transp then
+                local k = {}
+                for n, t in ipairs(transp) do k[n] = NumberSequenceKeypoint.new(t[1], t[2]) end
+                g.Transparency = NumberSequence.new(k)
+            end
+            g.Parent = padre
+            return g
+        end
+
         local pill = Instance.new("Frame")
         pill.Name                 = "RolePill"
-        pill.BackgroundColor3     = CONFIG.PILL_BG
+        pill.BackgroundColor3     = CONFIG.PILL_BG        -- negro sólido
         pill.BackgroundTransparency = CONFIG.PILL_BG_TRANSPARENCY
-        pill.AutomaticSize        = Enum.AutomaticSize.XY
-        pill.Size                 = UDim2.fromOffset(0, 0)
+        pill.BorderSizePixel      = 0
+        pill.Size                 = UDim2.fromOffset(W, H)
         pill.LayoutOrder          = 1
         pill.Parent               = container
 
@@ -15203,56 +15400,38 @@ Animations.luxe = {
         pillCorner.Parent = pill
 
         local pillStroke = Instance.new("UIStroke")
-        pillStroke.Thickness       = 1
+        pillStroke.Thickness       = 1.3
         pillStroke.Color           = acento
         pillStroke.Transparency    = CONFIG.STROKE_T
         pillStroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
         pillStroke.Parent          = pill
 
-
         local glowStroke = nil
 
-        local pillGradient = nil
-
-        local pillPad = Instance.new("UIPadding")
-        pillPad.PaddingLeft   = UDim.new(0, 6)
-        pillPad.PaddingRight  = UDim.new(0, 13)
-        pillPad.PaddingTop    = UDim.new(0, 6)
-        pillPad.PaddingBottom = UDim.new(0, 6)
-        local pillMin = Instance.new("UISizeConstraint")
-        pillMin.MinSize = Vector2.new(132, 0)
-        pillMin.Parent  = pill
-        pillPad.Parent        = pill
-
-        local hlist = Instance.new("UIListLayout")
-        hlist.FillDirection       = Enum.FillDirection.Horizontal
-        hlist.VerticalAlignment   = Enum.VerticalAlignment.Center
-        hlist.HorizontalAlignment = Enum.HorizontalAlignment.Left
-        hlist.SortOrder           = Enum.SortOrder.LayoutOrder
-        hlist.Padding             = UDim.new(0, 8)
-        hlist.Parent              = pill
-
-        -- Etiqueta = "NX " + rol real (Owner -> NX OWNER; Users -> NX USERS).
-        local rolTexto = _G.NXTagKit.titulo(tag.tag)
-
-        -- Icono de persona para todos los roles (el escudo es solo de NX Shields).
-        -- Se espera a que el asset esté listo.
-        local iconKey = "username"
+        -- Máscara para todos los roles (el escudo es solo de NX Shields).
+        local iconKey = "mascara"
         local iconWell = Instance.new("Frame")
         iconWell.Name                   = "IconWell"
-        iconWell.Size                   = UDim2.fromOffset(28, 28)
-        iconWell.BackgroundColor3       = acento
+        iconWell.AnchorPoint            = Vector2.new(0, 0.5)
+        iconWell.Position               = UDim2.new(0, 9, 0.5, 0)
+        iconWell.Size                   = UDim2.fromOffset(38, 38)
+        iconWell.BackgroundColor3       = BLANCO
         iconWell.BackgroundTransparency = CONFIG.WELL_T
         iconWell.BorderSizePixel        = 0
-        iconWell.LayoutOrder            = 1
         iconWell.Parent                 = pill
-        Instance.new("UICorner", iconWell).CornerRadius = UDim.new(0, 7)
+        Instance.new("UICorner", iconWell).CornerRadius = UDim.new(0, 10)
+        degradado(iconWell, 90, { { 0, 50 }, { 1, 25 } })
+        local wellStroke = Instance.new("UIStroke", iconWell)
+        wellStroke.Color = acento
+        wellStroke.Thickness = 1
+        wellStroke.Transparency = 0.68
+        pieza(wellStroke, "Transparency")
         local icon = Instance.new("ImageLabel")
         icon.Name                   = "Icon"
         icon.BackgroundTransparency = 1
         icon.AnchorPoint            = Vector2.new(0.5, 0.5)
         icon.Position               = UDim2.fromScale(0.5, 0.5)
-        icon.Size                   = UDim2.fromOffset(22, 22)
+        icon.Size                   = UDim2.fromOffset(28, 28)
         icon.ResampleMode           = Enum.ResamplerMode.Default
         icon.ScaleType              = Enum.ScaleType.Fit
         icon.ImageColor3            = acento
@@ -15265,60 +15444,77 @@ Animations.luxe = {
             end)
         end
 
-        local textCol = Instance.new("Frame")
-        textCol.Name = "TextColumn"
-        textCol.BackgroundTransparency = 1
-        textCol.AutomaticSize = Enum.AutomaticSize.XY
-        textCol.Size = UDim2.fromOffset(0, 0)
-        textCol.LayoutOrder = 2
-        textCol.Parent = pill
-        local tcLayout = Instance.new("UIListLayout", textCol)
-        tcLayout.FillDirection = Enum.FillDirection.Vertical
-        tcLayout.SortOrder = Enum.SortOrder.LayoutOrder
-        tcLayout.Padding = UDim.new(0, 1)
+        local separador = Instance.new("Frame", pill)
+        separador.Name = "Separador"
+        separador.AnchorPoint = Vector2.new(0, 0.5)
+        separador.Position = UDim2.new(0, 55, 0.5, 0)
+        separador.Size = UDim2.fromOffset(1, H - 24)
+        separador.BackgroundColor3 = BLANCO
+        separador.BackgroundTransparency = 0.74
+        separador.BorderSizePixel = 0
+        pieza(separador, "BackgroundTransparency")
 
-        local role = Instance.new("TextLabel")
-        role.Name                 = "Role"
-        role.BackgroundTransparency = 1
-        role.AutomaticSize        = Enum.AutomaticSize.XY
-        -- Misma familia en las dos líneas: el rol en ExtraBold, el nombre en Medium.
-        role.FontFace             = Font.new("rbxasset://fonts/families/BuilderSans.json", Enum.FontWeight.ExtraBold)
-        role.Text                 = rolTexto
-        role.TextSize             = 15
-        role.TextTransparency     = 0
-        role.TextColor3           = Color3.fromRGB(255, 255, 255)
-        role.LayoutOrder          = 1
-        role.Parent               = textCol
-
-        local roleStroke = Instance.new("UIStroke")
-        roleStroke.Thickness    = 0.6
-        roleStroke.Color        = Color3.fromRGB(0, 0, 0)
-        roleStroke.Transparency = CONFIG.ROLE_STROKE_T
-        roleStroke.Parent       = role
-
-        ----------------------------------------------------------------------
-        -- Username (second line). To make it SINGLE-LINE instead, set
-        -- CONFIG.SHOW_USERNAME = false and add the name into the pill's
-        -- horizontal layout (see the note in chat).
-        ----------------------------------------------------------------------
+        local function etiqueta(nombre, txt, fuente, tam, color, y, w, h, contorno)
+            local l = Instance.new("TextLabel")
+            l.Name = nombre
+            l.BackgroundTransparency = 1
+            l.Position = UDim2.fromOffset(TX, y)
+            l.Size = UDim2.fromOffset(w, h)
+            l.Font = fuente
+            l.Text = txt
+            l.TextSize = tam
+            l.TextColor3 = color
+            l.TextTransparency = 0
+            l.TextXAlignment = Enum.TextXAlignment.Left
+            l.TextYAlignment = Enum.TextYAlignment.Center
+            local st = Instance.new("UIStroke", l)
+            st.Thickness = 0.6
+            st.Color = Color3.fromRGB(0, 0, 0)
+            st.Transparency = contorno
+            l.Parent = pill
+            return l, st
+        end
+        local role, roleStroke = etiqueta("Role", rolTexto, ROL_F, rolTam, BLANCO, y0, rolW, rolH, CONFIG.ROLE_STROKE_T)
+        role.TextWrapped = largo
         local username
-        if CONFIG.SHOW_USERNAME then
-            username = Instance.new("TextLabel")
-            username.Name                 = "Username"
-            username.BackgroundTransparency = 1
-            username.AutomaticSize        = Enum.AutomaticSize.XY
-            username.Text                 = "@" .. player.Name
-            username.TextSize             = 13
-            username.TextColor3           = CONFIG.USERNAME_COLOR
-            username.FontFace = Font.new("rbxasset://fonts/families/BuilderSans.json", Enum.FontWeight.Medium)
-            username.LayoutOrder          = 2
-            username.Parent               = textCol
+        if usuario then
+            username = etiqueta("Username", usuario, USU_F, 15, CONFIG.USERNAME_COLOR, y0 + rolH + 1, usuW, 17, CONFIG.NAME_STROKE_T)
+        end
 
-            local nameStroke = Instance.new("UIStroke")
-            nameStroke.Thickness    = 0.6
-            nameStroke.Color        = Color3.fromRGB(0, 0, 0)
-            nameStroke.Transparency = CONFIG.NAME_STROKE_T
-            nameStroke.Parent       = username
+        -- Corona del owner, dibujada con líneas dentro de su cápsula.
+        if esOwner then
+            local cap = Instance.new("Frame", pill)
+            cap.Name = "Corona"
+            cap.Position = UDim2.fromOffset(TX + rolW + 6, y0 + 2)
+            cap.Size = UDim2.fromOffset(25, 16)
+            cap.BackgroundColor3 = BLANCO
+            cap.BackgroundTransparency = 0.95
+            cap.BorderSizePixel = 0
+            Instance.new("UICorner", cap).CornerRadius = UDim.new(1, 0)
+            pieza(cap, "BackgroundTransparency")
+            local cs = Instance.new("UIStroke", cap)
+            cs.Color = acento
+            cs.Thickness = 1
+            cs.Transparency = 0.74
+            pieza(cs, "Transparency")
+            local function trazo(x, y, w, h, giro)
+                local t = Instance.new("Frame", cap)
+                t.AnchorPoint = Vector2.new(0.5, 0.5)
+                t.Position = UDim2.fromScale(0.5 + x / 25, 0.5 + y / 16)
+                t.Size = UDim2.fromScale(w / 25, h / 16)
+                t.Rotation = giro or 0
+                t.BackgroundColor3 = BLANCO
+                t.BorderSizePixel = 0
+                Instance.new("UICorner", t).CornerRadius = UDim.new(1, 0)
+                pieza(t, "BackgroundTransparency")
+            end
+            local P = { { -4.2, 4 }, { -5.4, -1.6 }, { -2.5, 0.8 }, { 0, -3.4 }, { 2.5, 0.8 }, { 5.4, -1.6 }, { 4.2, 4 }, { -4.2, 4 } }
+            for n = 1, #P - 1 do
+                local a, b = P[n], P[n + 1]
+                local dx, dy = b[1] - a[1], b[2] - a[2]
+                trazo((a[1] + b[1]) / 2, (a[2] + b[2]) / 2, math.sqrt(dx * dx + dy * dy) + 1, 1.2, math.deg(math.atan2(dy, dx)))
+            end
+            for _, n in ipairs({ 2, 4, 6 }) do trazo(P[n][1], P[n][2] - 0.4, 2, 2) end
         end
 
         -- (Logo NX de la esquina inferior derecha de la pill: retirado.)
@@ -15420,36 +15616,38 @@ Animations.luxe = {
             transitioning = false,
             icon       = icon,
             iconWell   = iconWell,
+            extras     = extras,
             acento     = acento,
             role       = role,
             roleStroke = roleStroke,
             username   = username,
+            textos     = { role = rolTexto, username = usuario },
             tag        = tag,
             elapsed    = 0,
         }
 
         -- TP al tocar el tag: tanto la pill (cerca) como el círculo (lejos).
-        makeClickable(pill, ctx)
-        makeClickable(circle, ctx)
+        -- El tag propio no recibe clics: tapaba el de otro jugador al cruzarse.
+        if not isOwn then
+            makeClickable(pill, ctx)
+            makeClickable(circle, ctx)
+        end
 
         -- Wire up the chosen animation (modular).
         local anim = Animations[tag.animation] or Animations.none
         if anim.init then
             pcall(anim.init, ctx, tag)
         end
-        -- Los degradados de las animaciones añaden un tinte: se pasan a grises.
+        -- El diseño es fijo: los degradados que añade la animación del rol se quitan
+        -- y el borde lleva el suyo (más claro arriba y a la derecha).
         for _, dueno in ipairs({ role, pillStroke }) do
             for _, g in ipairs(dueno:GetChildren()) do
-                if g:IsA("UIGradient") then
-                    local pts = {}
-                    for i, k in ipairs(g.Color.Keypoints) do
-                        local _, _, v = Color3.toHSV(k.Value)
-                        pts[i] = ColorSequenceKeypoint.new(k.Time, Color3.new(v, v, v))
-                    end
-                    g.Color = ColorSequence.new(pts)
-                end
+                if g:IsA("UIGradient") then g:Destroy() end
             end
         end
+        role.TextColor3 = BLANCO
+        pillStroke.Color, pillStroke.Thickness, pillStroke.Transparency = acento, 1.3, CONFIG.STROKE_T
+        degradado(pillStroke, 20, nil, { { 0, 0.5 }, { 0.45, 0.12 }, { 1, 0 } })
         ctx.anim = anim
 
         return ctx
@@ -15469,27 +15667,64 @@ Animations.luxe = {
     --==========================================================================
     local TagManager = {
         active    = {},   -- [player] = ctx
-        container = nil,  -- Folder under PlayerGui that holds all billboards
+        container = nil,  -- carpeta con todos los billboards (en CoreGui si se puede)
     }
 
     function TagManager:_getContainer()
         if self.container and self.container.Parent then
             return self.container
         end
-        local pg = LocalPlayer:FindFirstChildOfClass("PlayerGui") or LocalPlayer:WaitForChild("PlayerGui")
-        local folder = pg:FindFirstChild("NXHeadTags")
+        -- En CoreGui, como las ventanas del Analyzer: los menús del juego no las tapan.
+        local folder = _G.NXCapa.buscar("NXHeadTags")
         if not folder then
             folder = Instance.new("Folder")
             folder.Name = "NXHeadTags"
-            folder.Parent = pg
+            _G.NXCapa.montar(folder)
         end
         self.container = folder
         return folder
     end
 
+    -- Nombre de Roblox sobre la cabeza: quien lleva tag no lo enseña (la barra de
+    -- vida se conserva). Al quitar el tag vuelve como lo tenía el juego.
+    local SIN_NOMBRE = {
+        DisplayDistanceType = Enum.HumanoidDisplayDistanceType.Subject,
+        NameDisplayDistance = 0,
+    }
+    function TagManager.mostrarNombre(ctx)
+        local n = ctx._nombre
+        ctx._nombre = nil
+        if not n then return end
+        for prop, valor in pairs(n.antes) do
+            pcall(function() n.hum[prop] = valor end)
+        end
+    end
+    function TagManager.ocultarNombre(ctx)
+        local char = ctx.player.Character
+        local hum = char and char:FindFirstChildOfClass("Humanoid")
+        if not hum then return end
+        local n = ctx._nombre
+        local yaOculto = hum.DisplayDistanceType == Enum.HumanoidDisplayDistanceType.None
+        if not n or n.hum ~= hum then                -- primera vez o personaje nuevo
+            if yaOculto then return end
+            n = { hum = hum, antes = {} }
+            ctx._nombre = n
+        elseif yaOculto then                         -- el juego lo ocultó después: se respeta
+            n.antes.DisplayDistanceType = hum.DisplayDistanceType
+            return
+        end
+        for prop, valor in pairs(SIN_NOMBRE) do
+            if n.antes[prop] == nil or hum[prop] ~= valor then
+                n.antes[prop] = hum[prop]            -- también si el juego lo cambia después
+                hum[prop] = valor
+            end
+        end
+    end
+
     function TagManager:remove(player)
         local ctx = self.active[player]
         if ctx then
+            TagManager.mostrarNombre(ctx)
             if ctx.billboard then
                 ctx.billboard:Destroy()
             end
@@ -15601,7 +15836,8 @@ Animations.luxe = {
             ctx.billboard.Enabled = true
             ctx.adornee = head
             if ctx.username then
-                ctx.username.Text = "@" .. player.Name
+                ctx.textos.username = "@" .. player.Name
+                ctx.username.Text = ctx.textos.username
             end
             return
         end
@@ -15632,6 +15868,7 @@ Animations.luxe = {
 
     function TagManager:clearAll()
         for _, ctx in pairs(self.active) do
+            TagManager.mostrarNombre(ctx)
             if ctx.billboard then
                 ctx.billboard:Destroy()
             end
@@ -15689,18 +15926,54 @@ Animations.luxe = {
     --==========================================================================
     -- LOD TRANSITION  (animación pop al pasar de pill a círculo y viceversa)
     --==========================================================================
-    -- Curvas de la transición pill <-> círculo:
-    --   POP    = entra creciendo desde 0 con un rebote suave (overshoot).
-    --   SHRINK = sale encogiéndose limpio hasta 0.
-    --   FADE   = acompaña con transparencia para que no sea un corte seco.
-    --   SPIN   = giro corto de "asentamiento" del logo del círculo.
-    local LOD_POP    = TweenInfo.new(0.50, Enum.EasingStyle.Quint,  Enum.EasingDirection.Out)
-    local LOD_SHRINK = TweenInfo.new(0.28, Enum.EasingStyle.Quint,  Enum.EasingDirection.In)
-    local LOD_FADE   = TweenInfo.new(0.35, Enum.EasingStyle.Sine,   Enum.EasingDirection.Out)
-    local LOD_SPIN   = TweenInfo.new(0.55, Enum.EasingStyle.Quint,  Enum.EasingDirection.Out)
+    -- Scramble: el rol y el usuario salen con letras al azar y se fijan de izquierda a
+    -- derecha. Las cajas de texto tienen tamaño fijo: nada se mueve mientras tanto.
+    local LETRAS = { role = "ABCEFHKLNPRSTXYZ0123456789", username = "abcdeghknopqrsuvxyz0123456789" }
+    local function textoFinal(ctx)
+        for clave, txt in pairs(ctx.textos) do
+            if ctx[clave] then ctx[clave].Text = txt end
+        end
+    end
+    local function scramble(ctx, gen)
+        local filas = {}
+        for clave, txt in pairs(ctx.textos) do
+            if ctx[clave] then
+                local letras = {}
+                for ch in txt:gmatch("[%z\1-\127\194-\244][\128-\191]*") do letras[#letras + 1] = ch end
+                filas[#filas + 1] = { lb = ctx[clave], letras = letras, azar = LETRAS[clave], retraso = clave == "role" and 0 or 0.08 }
+            end
+        end
+        local DURA, t0 = 0.45, os.clock()
+        local function pintar(t)
+            for _, f in ipairs(filas) do
+                local fijas = math.floor(math.clamp((t - f.retraso) / DURA, 0, 1) * #f.letras)
+                local out = {}
+                for i, ch in ipairs(f.letras) do
+                    if i > fijas and ch ~= " " and ch ~= "@" then
+                        local k = math.random(#f.azar)
+                        ch = f.azar:sub(k, k)
+                    end
+                    out[i] = ch
+                end
+                f.lb.Text = table.concat(out)
+            end
+        end
+        pintar(0)                                        -- nunca se llega a ver el texto real antes
+        task.spawn(function()
+            while true do
+                task.wait(0.035)
+                if ctx._lodGen ~= gen then return end    -- otra transición: ella pone el texto
+                local t = os.clock() - t0
+                if t >= DURA + 0.08 then break end
+                pintar(t)
+            end
+            textoFinal(ctx)
+        end)
+    end
 
     local function setLOD(ctx, far)
         ctx.transitioning = true
+        textoFinal(ctx)
         if not NXHeadTags._anim or (ctx.elapsed or 0) < 0.25 then
             if ctx._morph then ctx._morph.Visible = false end
             ctx._lodGen = (ctx._lodGen or 0) + 1
@@ -15730,6 +16003,7 @@ Animations.luxe = {
                 end
                 if ctx.icon and ctx.icon:IsA("ImageLabel") then ctx.icon.ImageTransparency = 0 end
                 if ctx.iconWell then ctx.iconWell.BackgroundTransparency = CONFIG.WELL_T end
+                for _, e in ipairs(ctx.extras) do e[1][e[2]] = e[3] end
                 ctx.circle.BackgroundTransparency = 1
                 if ctx.circleGlow then ctx.circleGlow.Transparency = 1 end
                 ctx.circleScale.Scale = 0
@@ -15751,8 +16025,10 @@ Animations.luxe = {
             table.insert(ctx._lodTw, x); return x
         end
         local S = CONFIG.CIRCLE_SIZE
-        local SHAPE = TweenInfo.new(0.24, Enum.EasingStyle.Quart, Enum.EasingDirection.Out)   -- solo el contenedor
-        local FADE  = TweenInfo.new(0.16, Enum.EasingStyle.Sine,  Enum.EasingDirection.Out)
+        local DURA  = 0.38
+        local SHAPE = TweenInfo.new(DURA, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)   -- solo el contenedor
+        local FADE  = TweenInfo.new(0.18, Enum.EasingStyle.Sine,  Enum.EasingDirection.Out)
+        local SALE  = TweenInfo.new(0.1,  Enum.EasingStyle.Sine,  Enum.EasingDirection.Out)
 
         -- Capa morph (se crea una vez por tag).
         local m = ctx._morph
@@ -15764,11 +16040,11 @@ Animations.luxe = {
             m.BorderSizePixel = 0; m.Visible = false; m.ZIndex = 0
             local c = Instance.new("UICorner", m); c.Name = "C"
             local k = Instance.new("UIStroke", m)
-            k.Color = ctx.acento; k.Thickness = 1; k.Transparency = CONFIG.STROKE_T
+            k.Name = "K"; k.Color = ctx.acento
             m.Parent = ctx._marco or ctx.billboard
             ctx._morph = m
         end
-        local mc = m:FindFirstChild("C")
+        local mc, mk = m:FindFirstChild("C"), m:FindFirstChild("K")
         local midSize, midRad = nil, nil
         if m.Visible then midSize, midRad = m.Size, mc.CornerRadius end
 
@@ -15787,6 +16063,7 @@ Animations.luxe = {
             end
             if ctx.icon and ctx.icon:IsA("ImageLabel") then set(ctx.icon, "ImageTransparency", 0) end
             if ctx.iconWell then set(ctx.iconWell, "BackgroundTransparency", CONFIG.WELL_T) end
+            for _, e in ipairs(ctx.extras) do set(e[1], e[2], e[3]) end
         end
         local function pillFondo(on)
             ctx.pill.BackgroundTransparency = on and 0 or 1
@@ -15809,42 +16086,70 @@ Animations.luxe = {
         end
 
         ctx.container.Visible = true
-        -- Tamaño real de la pill: se lee cuando está a escala 1 y se cachea
-        -- (a escala 0 AbsoluteSize da 0 y el morph iría a un tamaño falso).
-        local P = ctx.pill.AbsoluteSize
-        if P.X >= 2 and ctx.pillScale.Scale == 1 and not ctx.isFar then ctx._pillSize = P end
-        if far and P.X >= 2 then ctx._pillSize = P end
-        P = ctx._pillSize or ((P.X >= 2) and P) or Vector2.new(150, 40)
-        local pillSize = UDim2.fromOffset(P.X, P.Y)
+        local pillSize = ctx.pill.Size                   -- medida fija de la tarjeta (en píxeles)
         local circSize = UDim2.fromOffset(S, S)
 
+        -- El logo entra y sale por opacidad, con un ajuste de tamaño mínimo.
+        local logo = ctx.circleIcon
+        local function soloLogo(desde)                   -- círculo sin fondo: lo pone la capa morph
+            ctx.circle.Visible = true
+            ctx.circle.BackgroundTransparency = 1
+            if ctx.circleGlow then ctx.circleGlow.Transparency = 1 end
+            if logo then logo.ImageTransparency = desde end
+        end
+        local function forma(tam, radio, borde, transp, info)
+            local r = UDim.new(0, radio)
+            if info then
+                tw(m, info, { Size = tam })
+                tw(mc, info, { CornerRadius = r })
+                tw(mk, info, { Thickness = borde, Transparency = transp })
+            else
+                m.Size, mc.CornerRadius = midSize or tam, midRad or r
+                if not midSize then mk.Thickness, mk.Transparency = borde, transp end
+                m.Visible = true
+            end
+        end
+
+        ctx.pillScale.Scale = 1
+        pillFondo(false)
         if far then
-            -- pill -> círculo: el contenido se apaga rápido, la forma se contrae.
-            ctx.pillScale.Scale = 1
-            pillFondo(false)
-            m.Size = midSize or pillSize; mc.CornerRadius = midRad or UDim.new(0, CONFIG.PILL_RADIUS); m.Visible = true
-            contenido(1)   -- contenido: corte instantáneo, sin fundido
-            tw(m, SHAPE, { Size = circSize })
-            tw(mc, SHAPE, { CornerRadius = UDim.new(0, S / 2) })
-            task.delay(0.24, function()
+            -- tarjeta -> círculo: el contenido se desvanece mientras la forma se recoge,
+            -- y el logo aparece cuando ya casi es un círculo.
+            circuloOn(false)
+            forma(pillSize, CONFIG.PILL_RADIUS, 1.3, CONFIG.STROKE_T)
+            contenido(1, SALE)
+            forma(circSize, S / 2, 1.6, 0.15, SHAPE)
+            task.delay(0.14, function()
+                if ctx._lodGen ~= gen then return end
+                soloLogo(1)
+                ctx.circleScale.Scale = 0.86
+                tw(ctx.circleScale, SHAPE, { Scale = 1 })
+                if logo then tw(logo, FADE, { ImageTransparency = 0 }) end
+            end)
+            task.delay(DURA + 0.14, function()
                 if ctx._lodGen ~= gen then return end
                 ctx.pillScale.Scale = 0
                 circuloOn(true)
                 fin()
             end)
         else
-            -- círculo -> pill: la forma se expande; el contenido, ya colocado,
-            -- solo aparece por opacidad al final.
-            circuloOn(false)
-            pillFondo(false)
+            -- círculo -> tarjeta: el logo se va, la forma se abre y el contenido entra
+            -- con los textos descifrándose.
+            soloLogo(logo and logo.ImageTransparency or 1)
+            if logo then tw(logo, SALE, { ImageTransparency = 1 }) end
+            tw(ctx.circleScale, SALE, { Scale = 0.86 })
             contenido(1)
-            ctx.pillScale.Scale = 1
-            m.Size = midSize or circSize; mc.CornerRadius = midRad or UDim.new(0, S / 2); m.Visible = true
-            tw(m, SHAPE, { Size = pillSize })
-            tw(mc, SHAPE, { CornerRadius = UDim.new(0, CONFIG.PILL_RADIUS) })
-            task.delay(0.24, function()
+            forma(circSize, S / 2, 1.6, 0.15)
+            forma(pillSize, CONFIG.PILL_RADIUS, 1.3, CONFIG.STROKE_T, SHAPE)
+            task.delay(0.15, function()
                 if ctx._lodGen ~= gen then return end
-                contenido(0)   -- aparece de una vez, ya en su sitio
+                circuloOn(false)
+                contenido(0, FADE)
+                scramble(ctx, gen)
+            end)
+            task.delay(DURA, function()
+                if ctx._lodGen ~= gen then return end
+                contenido(0)
                 pillFondo(true)
                 fin()
             end)
@@ -15869,6 +16174,7 @@ Animations.luxe = {
             local cam = workspace.CurrentCamera
             local camPos = cam and cam.CFrame.Position
             for _, ctx in pairs(TagManager.active) do
+                TagManager.ocultarNombre(ctx)
                 if not ctx.adornee or not ctx.adornee.Parent then
                     -- El adornee se fue: muerte, respawn o STREAMING al alejarte.
                     -- Antes nos quedábamos con el tag APAGADO hasta el próximo
@@ -15905,11 +16211,6 @@ Animations.luxe = {
                             ctx.isFar = far
                             setLOD(ctx, far)
                         end
-                    end
-
-                    if not ctx._pillSize and not ctx.isFar and not ctx.transitioning and ctx.pill then
-                        local P = ctx.pill.AbsoluteSize
-                        if P.X >= 2 then ctx._pillSize = P end
                     end
 
                     if ctx._squashAt and ctx.circle then
@@ -16040,10 +16341,7 @@ Animations.luxe = {
         end
         TagManager:clearAll()
         -- La carpeta se va entera, con cualquier tag suelto que quedara dentro.
-        local pg = LocalPlayer:FindFirstChildOfClass("PlayerGui")
-        for _, f in ipairs(pg and pg:GetChildren() or {}) do
-            if f.Name == "NXHeadTags" then f:Destroy() end
-        end
+        _G.NXCapa.limpiar("NXHeadTags")
         TagManager.container = nil
     end
 
@@ -16609,11 +16907,10 @@ end)()
 		divider()
 		pingLabel    = cell(nil, "— ms", C.text, function(parent)
 			local img = Instance.new("ImageLabel", parent)
-			-- El PNG del Wi-Fi trae margen transparente: se dibuja más grande que su
-			-- hueco (centrado) para que el trazo visible iguale al de los demás.
+			-- Recortado sin márgenes: a 20 px mide 20x15 y pesa a la vista como el de jugadores.
 			img.AnchorPoint = Vector2.new(0.5, 0.5)
 			img.Position = UDim2.fromScale(0.5, 0.5)
-			img.Size = UDim2.fromScale(1.2, 1.2)
+			img.Size = UDim2.fromOffset(20, 20)
 			img.BackgroundTransparency = 1
 			img.ScaleType = Enum.ScaleType.Fit
 			img.ResampleMode = Enum.ResamplerMode.Default
@@ -16895,11 +17192,6 @@ end)()
 	-- Respaldo por si la pill no recibe el clic: calcula dónde se dibuja cada tag
 	-- y hace TP solo si el clic cae ENCIMA de él (margen de 8 px). Antes bastaba
 	-- con pulsar a 60 px y saltaba sin querer. Cooldown anti-spam.
-	local lastTp = 0
-	local function rootOf(ch)
-		return ch and (ch:FindFirstChild("HumanoidRootPart")
-			or ch:FindFirstChild("UpperTorso") or ch:FindFirstChild("Torso"))
-	end
 	track(UIS.InputBegan:Connect(function(input, gpe)
 		if gpe then return end
 		-- Mismo interruptor que los head tags: NXHeadTags.SetTeleportEnabled(true/false).
@@ -16907,12 +17199,9 @@ end)()
 		if not (tags and tags.IsTeleportEnabled and tags.IsTeleportEnabled()) then return end
 		if input.UserInputType ~= Enum.UserInputType.MouseButton1
 			and input.UserInputType ~= Enum.UserInputType.Touch then return end
-		local now = os.clock()
-		if now - lastTp < 0.4 then return end
 		local cam = workspace.CurrentCamera
 		if not cam then return end
-		local pg = player:FindFirstChildOfClass("PlayerGui")
-		local folder = pg and pg:FindFirstChild("NXHeadTags")
+		local folder = _G.NXCapa.buscar("NXHeadTags")
 		local mouse = UIS:GetMouseLocation()
 		local best, bestD
 		for _, plr in ipairs(Players:GetPlayers()) do
@@ -16936,11 +17225,7 @@ end)()
 			end
 		end
 		if best then
-			local myR, tR = rootOf(player.Character), rootOf(best.Character)
-			if myR and tR then
-				myR.CFrame = tR.CFrame
-				lastTp = now
-			end
+			tags.Teleport(best)
 		end
 	end))
 end)()
