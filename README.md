@@ -83,7 +83,7 @@ NX Analyzer es gratuito.
 ### Interfaz
 
 - **30 paletas**: Ayu (predeterminada), Arctic, Negro, Azul y una colección de 26, entre ellas Catppuccin, Dracula, Nord, Tokyo Night, Gruvbox y GitHub. Se aplican al instante.
-- **NX Head Tags**: etiquetas sobre los jugadores registrados en este repositorio. Un clic sobre una etiqueta te teletransporta a la posición de ese jugador.
+- **NX Head Tags**: etiquetas sobre los jugadores registrados en este repositorio, que sustituyen a su nombre de Roblox. De lejos se reducen a un círculo. Un clic sobre una etiqueta te teletransporta a la posición de ese jugador.
 - **Barra superior**: jugadores, latencia y FPS en tiempo real.
 - **Desbloquear FPS**: quita el límite de FPS. Está desactivado de forma predeterminada y puede aumentar el consumo y la temperatura del equipo.
 - **Novedades**: tras una actualización aparece una pestaña unida a la ventana con los cambios. Se muestra una sola vez.
@@ -111,7 +111,7 @@ Un valor alto no demuestra que una cuenta sea alternativa, y las sugerencias del
 - **Qué recibe el servidor intermedio**, si se usa: la consulta, es decir, su dirección, su método y, cuando procede, sus parámetros públicos. Como cualquier servidor, también recibe la IP desde la que te conectas.
 - **Con el modo OPSEC desactivado**: las consultas salen directamente desde tu equipo y, como último recurso, pueden hacerse con el cliente de Roblox, que podría asociarlas a tu sesión.
 - **Otras conexiones**: GitHub, para tags, iconos y avisos del desarrollador, y Rolimon's, para datos de valor.
-- **Datos guardados**: las preferencias y el historial se almacenan en la carpeta de trabajo de tu executor.
+- **Datos guardados**: las preferencias, el historial y un registro local de fallos (`NX_registro.txt`) se almacenan en la carpeta de trabajo de tu executor.
 
 ## Limitaciones
 
@@ -136,6 +136,10 @@ NX Analyzer es un proyecto independiente, sin afiliación con Roblox Corporation
 ## Soporte
 
 Para comunicar un error o proponer una mejora, abre una [incidencia](https://github.com/dreennx/Analyzer-/issues) e indica el executor que usas, los pasos para reproducir el problema y, si es posible, una captura.
+
+## Créditos
+
+Iconos de máscara, Wi-Fi y transferencia de datos: [Icons8](https://icons8.com).
 
 ## Licencia
 
